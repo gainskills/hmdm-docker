@@ -1,4 +1,5 @@
 .env
 /volumes/
+/tests/
 .claude/
 docs/superpowers/
