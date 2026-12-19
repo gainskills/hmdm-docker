@@ -7,13 +7,34 @@ TOMCAT_DIR=/usr/local/tomcat
 BASE_DIR=$TOMCAT_DIR/work
 CACHE_DIR=$BASE_DIR/cache
 
+: "${SQL_PASS:?Set SQL_PASS}"
+SQL_PORT="${SQL_PORT:-5432}"
+: "${SHARED_SECRET:?Set SHARED_SECRET}"
+: "${MQTT_ADMIN_PASSWORD:?Set MQTT_ADMIN_PASSWORD}"
+: "${JWT_SECRETKEY:?Set JWT_SECRETKEY}"
+
+# Port and TLS defaults alone do not enable outgoing mail.
+SMTP_PORT="${SMTP_PORT:-587}"
+SMTP_SSL="${SMTP_SSL:-0}"
+SMTP_STARTTLS="${SMTP_STARTTLS:-1}"
+SMTPSSL_VER="${SMTPSSL_VER:-TLSv1.2}"
+if [ -n "$SMTP_HOST$SMTP_USERNAME$SMTP_PASSWORD$SMTP_FROM" ]; then
+    : "${SMTP_USERNAME:?Set SMTP_USERNAME for outgoing mail}"
+    : "${SMTP_PASSWORD:?Set SMTP_PASSWORD for outgoing mail}"
+    SMTP_HOST="${SMTP_HOST:-smtp.office365.com}"
+    SMTP_FROM="${SMTP_FROM:-$SMTP_USERNAME}"
+fi
+
 # Escape an environment value first for an XML attribute and then for use as a
 # sed replacement. This keeps the existing lightweight template approach while
 # allowing generated passwords and URLs to contain XML/sed metacharacters.
-xml_sed_escape() {
+xml_escape() {
     printf '%s' "$1" \
-        | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' \
-        | sed 's/[\\&]/\\&/g'
+        | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
+}
+
+xml_sed_escape() {
+    xml_escape "$1" | sed 's/[\\&]/\\&/g'
 }
 
 for DIR in cache files plugins logs; do
@@ -21,49 +42,8 @@ for DIR in cache files plugins logs; do
 done
 [ -d /var/lib/hmdm/mqtt ] || mkdir -p /var/lib/hmdm/mqtt
 
-HMDM_WAR="$(basename -- "${HMDM_URL%%\?*}")"
-# Include the full URL in the cache key. This prevents a temporary test URL
-# with the same basename from silently reusing a WAR downloaded from another
-# location.
-HMDM_CACHE_KEY=$(printf '%s' "$HMDM_URL" | sha256sum | awk '{print $1}')
-HMDM_CACHE_FILE="$CACHE_DIR/$HMDM_CACHE_KEY-$HMDM_WAR"
-# Extract domain from HMDM_URL (e.g., extract https://mdm-files.gainskills.top from https://mdm-files.gainskills.top/hmdm-5.37.3-os.war)
-HMDM_URL_DOMAIN=$(echo "$HMDM_URL" | sed -E 's|^(https?://[^/]+).*|\1|')
-
-if [ -f "$HMDM_CACHE_FILE" ] && [ "$FORCE_RECONFIGURE" = "true" ]; then
-    rm -f "$HMDM_CACHE_FILE"
-fi
-
-WAR_DOWNLOADED=false
-if [ ! -f "$HMDM_CACHE_FILE" ]; then
-    if ! wget $DOWNLOAD_CREDENTIALS "$HMDM_URL" -O "$HMDM_CACHE_FILE"; then
-        echo "Failed to retrieve $HMDM_URL!"
-        rm -f "$HMDM_CACHE_FILE"
-        exit 1
-    fi
-    WAR_DOWNLOADED=true
-fi
-
-if [ -n "$HMDM_WAR_SHA256" ]; then
-    HMDM_WAR_SHA256=$(printf '%s' "$HMDM_WAR_SHA256" | tr '[:upper:]' '[:lower:]')
-    if ! printf '%s  %s\n' "$HMDM_WAR_SHA256" "$HMDM_CACHE_FILE" | sha256sum -c -; then
-        echo "Checksum verification failed for $HMDM_URL"
-        rm -f "$HMDM_CACHE_FILE"
-        exit 1
-    fi
-fi
-
-# The Tomcat base image may not contain webapps/ until an application is
-# deployed. Redeploy automatically when a new WAR was downloaded or when
-# ROOT.war differs from the target cache file.
-mkdir -p "$TOMCAT_DIR/webapps"
-if [ ! -f "$TOMCAT_DIR/webapps/ROOT.war" ] || [ "$WAR_DOWNLOADED" = "true" ] || [ "$FORCE_RECONFIGURE" = "true" ] || ! cmp -s "$HMDM_CACHE_FILE" "$TOMCAT_DIR/webapps/ROOT.war"; then
-    echo "Deploying $HMDM_WAR as ROOT.war..."
-    cp "$HMDM_CACHE_FILE" "$TOMCAT_DIR/webapps/ROOT.war.tmp"
-    mv -f "$TOMCAT_DIR/webapps/ROOT.war.tmp" "$TOMCAT_DIR/webapps/ROOT.war"
-fi
-
-"$HMDM_DIR/update-web-app-docker.sh"
+# Select and persist the active server release before configuring Tomcat.
+"$HMDM_DIR/update-web-app-docker.sh" --startup
 
 if [ ! -f "$BASE_DIR/logback-hmdm.xml" ] || [ "$FORCE_RECONFIGURE" = "true" ]; then
     cp "$TEMPLATE_DIR/conf/logback_template.xml" "$BASE_DIR/logback-hmdm.xml"
@@ -93,17 +73,7 @@ if [ -z "$BASE_DOMAIN" ]; then
 fi
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-$PROTOCOL://$BASE_DOMAIN}"
 HTTPS_CERT_PATH="${HTTPS_CERT_PATH:-/etc/letsencrypt/live/$BASE_DOMAIN}"
-SMTP_PORT="${SMTP_PORT:-587}"
-SMTP_HOST="${SMTP_HOST:-smtp.office365.com}"
-SMTP_FROM="${SMTP_FROM:-info@example.com}"
-SMTP_USERNAME="${SMTP_USERNAME:-info@example.com}"
-SMTP_PASSWORD="${SMTP_PASSWORD:-changeme}" # Consider managing this via environment or secrets
-SMTP_SSL="${SMTP_SSL:-0}"
-SMTP_STARTTLS="${SMTP_STARTTLS:-0}"
-SMTPSSL_VER="${SMTPSSL_VER:-TLSv1.2}"
-MQTT_PORT="${MQTT_PORT:-31000}"
-MQTT_SERVER_URI=${MQTT_SERVER_URI:-tcp://0.0.0.0:$MQTT_PORT}
-MQTT_ADMIN_PASSWORD=${MQTT_ADMIN_PASSWORD:-dd3V5YDkrX}
+MQTT_SERVER_URI=${MQTT_SERVER_URI:-tcp://0.0.0.0:31000}
 MQTT_MSG_DELAY="${MQTT_MSG_DELAY:-100}"
 MQTT_CLIENT_TAG="${MQTT_CLIENT_TAG:-hmdm}"
 MQTT_EXTERNAL="${MQTT_EXTERNAL:-0}"
@@ -112,15 +82,17 @@ case "$MQTT_EXTERNAL" in
     *) MQTT_IS_EXTERNAL=0 ;;
 esac
 
-# Older examples omitted the MQTT port. Keep the externally published and
-# broker listener ports aligned instead of falling back to 1883/8883.
-case "$MQTT_SERVER_URI" in
-    *://*) MQTT_AUTHORITY=${MQTT_SERVER_URI#*://} ;;
-    *) MQTT_AUTHORITY=$MQTT_SERVER_URI ;;
-esac
-case "$MQTT_AUTHORITY" in
-    \[*\]:[0-9]*|*:[0-9]*) ;;
-    *) MQTT_SERVER_URI="${MQTT_SERVER_URI%/}:$MQTT_PORT" ;;
+# Default only the authority's port, preserving IPv6 brackets and URI suffixes.
+MQTT_ADDRESS=${MQTT_SERVER_URI#*://}
+MQTT_AUTHORITY=${MQTT_ADDRESS%%[/?#]*}
+MQTT_HOST_PORT=${MQTT_AUTHORITY##*@}
+case "${MQTT_HOST_PORT##*]}" in
+    *:*) ;; # A colon outside IPv6 brackets marks an explicit port.
+    *)
+        MQTT_PREFIX=${MQTT_SERVER_URI%"$MQTT_ADDRESS"}
+        MQTT_SUFFIX=${MQTT_ADDRESS#"$MQTT_AUTHORITY"}
+        MQTT_SERVER_URI="$MQTT_PREFIX$MQTT_AUTHORITY:31000$MQTT_SUFFIX"
+        ;;
 esac
 
 # When serving HTTPS with the embedded broker, run MQTT over TLS too (ssl:// scheme).
@@ -131,7 +103,6 @@ if [ "$MQTT_IS_EXTERNAL" != "1" ] && [ "$PROTOCOL" = "https" ]; then
 fi
 SEND_STATISTICS="${SEND_STATISTICS:-0}"
 HMDM_VARIANT="${HMDM_VARIANT:-os}"
-JWT_SECRETKEY="${JWT_SECRETKEY:-20c68f0d9185b1d18cf6add1e8b491fd89529a44}"
 JWT_VALIDITY="${JWT_VALIDITY:-86400}"
 JWT_VALIDITYREMEMBERME="${JWT_VALIDITYREMEMBERME:-2592000}"
 REBRANDING_NAME="${REBRANDING_NAME:-}"
@@ -140,7 +111,16 @@ REBRANDING_VENDOR_LINK="${REBRANDING_VENDOR_LINK:-}"
 REBRANDING_SIGNUP_LINK="${REBRANDING_SIGNUP_LINK:-}"
 REBRANDING_TERMS_LINK="${REBRANDING_TERMS_LINK:-}"
 
-if [ ! -f "$TOMCAT_DIR/conf/Catalina/localhost/ROOT.xml" ] || [ "$FORCE_RECONFIGURE" = "true" ]; then
+# Stage rendering and all migrations together on the configuration filesystem.
+# Tomcat runs as this user. Keep credentials private even during startup.
+(
+umask 077
+context="$TOMCAT_DIR/conf/Catalina/localhost/ROOT.xml"
+ROOT_XML=$(mktemp "$context.XXXXXX")
+trap 'rm -f -- "$ROOT_XML"' EXIT
+if [ -f "$context" ] && [ "$FORCE_RECONFIGURE" != "true" ]; then
+    cat "$context" > "$ROOT_XML"
+else
     # Using Ctrl+A (hex 01) as a delimiter because it's almost never in a password
 	    DELIM=$(printf '\001')
 	    sed \
@@ -185,10 +165,9 @@ if [ ! -f "$TOMCAT_DIR/conf/Catalina/localhost/ROOT.xml" ] || [ "$FORCE_RECONFIG
 	        -e "s${DELIM}_REBRANDING_TERMS_LINK_${DELIM}$(xml_sed_escape "$REBRANDING_TERMS_LINK")${DELIM}g" \
 	        -e "s${DELIM}_DEVICE_ALLOWED_ADDRESS_${DELIM}$(xml_sed_escape "$DEVICE_ALLOWED_ADDRESS")${DELIM}g" \
 	        -e "s${DELIM}_UI_ALLOWED_ADDRESS_${DELIM}$(xml_sed_escape "$UI_ALLOWED_ADDRESS")${DELIM}g" \
-	        "$TEMPLATE_DIR/conf/context_template.xml" > "$TOMCAT_DIR/conf/Catalina/localhost/ROOT.xml"
+	        "$TEMPLATE_DIR/conf/context_template.xml" > "$ROOT_XML"
 
     # Uncomment the IP restriction lines only when the variables are set
-    ROOT_XML="$TOMCAT_DIR/conf/Catalina/localhost/ROOT.xml"
     if [ -n "$DEVICE_ALLOWED_ADDRESS" ]; then
         sed -i 's|<!-- <Parameter name="device.allowed.address" value="\(.*\)"/> -->|<Parameter name="device.allowed.address" value="\1"/>|g' "$ROOT_XML"
     fi
@@ -217,13 +196,57 @@ fi
 
 # Migrate persisted pre-Java-21 context files without overwriting unrelated
 # operator customizations. FORCE_RECONFIGURE remains available for a full reset.
-ROOT_XML="$TOMCAT_DIR/conf/Catalina/localhost/ROOT.xml"
 if grep -q 'name="log4j.config"' "$ROOT_XML"; then
     echo "Migrating persisted logging configuration from Log4j to Logback..."
     sed -i \
         -e 's/name="log4j.config"/name="logback.config"/' \
         -e 's#log4j-hmdm\.xml#logback-hmdm.xml#' \
         "$ROOT_XML"
+fi
+
+# Before JKS, the embedded listener was stored as host:port. Recognize the
+# saved address even if an earlier startup has already migrated Log4j.
+if grep -Eq '^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.server\.uri"[^>]*value="[^"/]+:[0-9]+"' "$ROOT_XML"; then
+    echo "Migrating legacy MQTT listener and missing credentials..."
+    (
+        tmp=$(mktemp "$ROOT_XML.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        scheme=tcp
+        if [ "$PROTOCOL" = https ]; then scheme=ssl; fi
+        # Use the saved mode when present. Never upgrade an external broker to TLS.
+        if grep '^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.external"' "$ROOT_XML" |
+            grep -Eiq '[[:space:]]value="(1|true|yes)"'; then
+            scheme=tcp
+        fi
+        MQTT_PASSWORD_XML=$(xml_escape "$MQTT_ADMIN_PASSWORD") \
+        JWT_KEY_XML=$(xml_escape "$JWT_SECRETKEY") \
+        KEY_PATH_XML=$(xml_escape "$HTTPS_CERT_PATH/$HTTPS_PRIVKEY") \
+        CERT_PATH_XML=$(xml_escape "$HTTPS_CERT_PATH/$HTTPS_FULLCHAIN") \
+        awk -v scheme="$scheme" '
+            function add(name, value) {
+                if (!(name in saved))
+                    printf "    <Parameter name=\"%s\" value=\"%s\"/>\n", name, value
+            }
+            /^[[:space:]]*<Parameter[[:space:]]/ && match($0, /name="[^"]+"/) {
+                name = substr($0, RSTART + 6, RLENGTH - 7)
+                saved[name] = 1
+                if (name == "mqtt.server.uri") sub(/value="/, "value=\"" scheme "://")
+            }
+            /^[[:space:]]*<\/Context>/ {
+                add("mqtt.external", "0")
+                add("mqtt.admin.password", ENVIRON["MQTT_PASSWORD_XML"])
+                add("jwt.secretkey", ENVIRON["JWT_KEY_XML"])
+                if (!("ssl.keystore.password" in saved))
+                    add("ssl.pem.key.path", ENVIRON["KEY_PATH_XML"])
+                if (!("ssl.keystore.path" in saved && "ssl.keystore.password" in saved))
+                    add("ssl.pem.cert.path", ENVIRON["CERT_PATH_XML"])
+                complete = 1
+            }
+            { print }
+            END { if (!complete) exit 1 }
+        ' "$ROOT_XML" > "$tmp"
+        mv -f "$tmp" "$ROOT_XML"
+    )
 fi
 
 if grep -q 'name="ssl.keystore.password"' "$ROOT_XML"; then
@@ -234,11 +257,12 @@ if grep -q 'name="ssl.keystore.password"' "$ROOT_XML"; then
         -e "/name=\"ssl.keystore.password\"/c\\    <Parameter name=\"ssl.pem.key.path\" value=\"$MIGRATE_KEY_PATH\"/>" \
         -e "/name=\"ssl.keystore.path\"/c\\    <Parameter name=\"ssl.pem.cert.path\" value=\"$MIGRATE_CERT_PATH\"/>" \
         "$ROOT_XML"
-    if [ "$MQTT_IS_EXTERNAL" != "1" ]; then
-        MIGRATE_MQTT_URI=$(xml_sed_escape "$MQTT_SERVER_URI")
-        sed -i \
-            "/name=\"mqtt.server.uri\"/c\\    <Parameter name=\"mqtt.server.uri\" value=\"$MIGRATE_MQTT_URI\"/>" \
-            "$ROOT_XML"
+    # Only upgrade an explicitly embedded listener. The saved broker mode
+    # and address can differ from the current environment.
+    if [ "$PROTOCOL" = "https" ] &&
+        grep '^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.external"' "$ROOT_XML" |
+        grep -Eiq '[[:space:]]value="(0|false|no)"'; then
+        sed -i '/^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.server\.uri"/s|value="tcp://|value="ssl://|' "$ROOT_XML"
     fi
 fi
 
@@ -252,38 +276,61 @@ if grep -q 'name="ssl.pem.cert.path"' "$ROOT_XML" && ! grep -q 'name="ssl.pem.co
         "$ROOT_XML"
 fi
 
+if [ ! -s "$ROOT_XML" ]; then
+    echo "Empty ROOT.xml. Restore a backup or set FORCE_RECONFIGURE=true to regenerate it." >&2
+    exit 1
+fi
+if [ -f "$context" ] && cmp -s "$ROOT_XML" "$context" && [ "$(stat -Lc %u "$context")" = "$(id -u)" ]; then
+    [ "$(stat -Lc %a "$context")" = 600 ] || chmod 600 "$context"
+else
+    mv -fT "$ROOT_XML" "$context"
+fi
+)
+
 if [ "$INSTALL_LANGUAGE" != "ru" ]; then
     INSTALL_LANGUAGE=en
 fi
 
 if [ ! -f "$BASE_DIR/init.sql" ] || [ "$FORCE_RECONFIGURE" = "true" ]; then
-    # Using # as sed delimiter
-    sed \
-        -e "s#_ADMIN_EMAIL_#$ADMIN_EMAIL#g" \
-        -e "s#_HMDM_CLIENT_VERSION_#$CLIENT_VERSION#g" \
-        -e "s#_HMDM_VARIANT_#$HMDM_VARIANT#g" \
-        -e "s#_WEB_PROTOCOL_#$PROTOCOL#g" \
-        -e "s#_BASE_DOMAIN_#$BASE_DOMAIN#g" \
-        "$TEMPLATE_DIR/sql/hmdm_init.$INSTALL_LANGUAGE.sql" > "$BASE_DIR/init1.sql"
+    (
+        # init.sql marks completed initialization. Keep the previous copy on failure.
+        sql_tmp=$(mktemp "$BASE_DIR/.init.sql.XXXXXX")
+        apk_tmp=
+        trap 'rm -f -- "$sql_tmp" ${apk_tmp:+"$apk_tmp"}' EXIT
+        sed \
+            -e "s#_ADMIN_EMAIL_#$ADMIN_EMAIL#g" \
+            -e "s#_HMDM_CLIENT_VERSION_#$CLIENT_VERSION#g" \
+            -e "s#_HMDM_VARIANT_#$HMDM_VARIANT#g" \
+            -e "s#_WEB_PROTOCOL_#$PROTOCOL#g" \
+            -e "s#_BASE_DOMAIN_#$BASE_DOMAIN#g" \
+            "$TEMPLATE_DIR/sql/hmdm_init.$INSTALL_LANGUAGE.sql" > "$sql_tmp"
 
-    FILES_TO_DOWNLOAD=$(grep 'https://h-mdm.com' "$BASE_DIR/init1.sql" | awk '{ print $4 }' | sed "s/'//g; s/)//g; s/,//g; s/;//g")
-
-    # Using # as sed delimiter
-    sed "s#https://h-mdm.com#$PUBLIC_BASE_URL#g" "$BASE_DIR/init1.sql" > "$BASE_DIR/init.sql"
-    rm "$BASE_DIR/init1.sql"
-fi
-
-if [ -n "$FILES_TO_DOWNLOAD" ]; then
-    ( # Run in a subshell to keep CWD changes local
-    cd "$BASE_DIR/files"
-    for FILE_URL in $FILES_TO_DOWNLOAD; do
-        # Replace hardcoded domain with HMDM_URL_DOMAIN - fixed port 8443
-        FILE_URL=$(echo "$FILE_URL" | sed "s#https://h-mdm.com#$HMDM_URL_DOMAIN#g")
-        FILENAME=$(basename "$FILE_URL")
-        if [ ! -f "$FILENAME" ]; then # Check relative to current dir ($BASE_DIR/files)
-            wget "$FILE_URL"
+        # Use the upstream APK source independently of the WAR download host.
+        apk_paths=$(sed -n "s|.*'https://h-mdm[.]com\\(/files/[^/']*[.]apk\\)'.*|\\1|p" "$sql_tmp")
+        if [ -z "$apk_paths" ]; then
+            echo "No APK URLs found in the initialization template" >&2
+            exit 1
         fi
-    done
+        while IFS= read -r apk_path; do
+            destination="$BASE_DIR$apk_path"
+            if [ -f "$destination" ]; then
+                continue
+            fi
+            apk_tmp=$(mktemp "$BASE_DIR/files/.apk.XXXXXX.part")
+            wget -O "$apk_tmp" "https://h-mdm.com$apk_path"
+            if [ ! -s "$apk_tmp" ]; then
+                echo "Empty APK download: $apk_path" >&2
+                exit 1
+            fi
+            chmod 644 "$apk_tmp"
+            mv -f "$apk_tmp" "$destination"
+            apk_tmp=
+        done <<EOF
+$apk_paths
+EOF
+
+        sed -i "s#https://h-mdm.com#$PUBLIC_BASE_URL#g" "$sql_tmp"
+        mv -f "$sql_tmp" "$BASE_DIR/init.sql"
     )
 fi
 
@@ -324,7 +371,7 @@ if [ "$PROTOCOL" != "https" ]; then
 fi
 
 # Waiting for the database
-until PGPASSWORD=$SQL_PASS psql -h "$SQL_HOST" -U "$SQL_USER" -d "$SQL_BASE" -c '\q'; do
+until PGPASSWORD=$SQL_PASS psql -h "$SQL_HOST" -p "$SQL_PORT" -U "$SQL_USER" -d "$SQL_BASE" -c '\q'; do
   echo "Waiting for the PostgreSQL database..."
   sleep 5
 done

@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 FROM tomcat:10.1-jdk21-temurin-noble
 
-ARG CLIENT_VERSION=6.36 \
-	HMDM_URL=https://h-mdm.com/files/hmdm-java21-5.39.2-os.war
+ARG CLIENT_VERSION=6.36
+# Supply private URLs at runtime. Retain the optional build argument for public builds.
+ARG HMDM_URL=
 
 # Available values of INSTALL_LANGUAGE: en, ru (en by default)
-# value of SHARED_SECRET should be different for open source and premium versions!
+# Supply credentials at runtime. See .env.example.
 ENV	INSTALL_LANGUAGE=en \
-	SHARED_SECRET=changeme-C3z9vi54 \
 	DOWNLOAD_CREDENTIALS= \
 	HMDM_WAR_SHA256= \
 	HMDM_URL=${HMDM_URL} \
@@ -16,15 +16,6 @@ ENV	INSTALL_LANGUAGE=en \
 	SQL_PORT=5432 \
 	SQL_BASE=hmdm \
 	SQL_USER=hmdm \
-	SQL_PASS=Ch@nGeMe \
-	SMTP_HOST=smtp.office365.com \
-	SMTP_PORT=587 \
-	SMTP_SSL=0 \
-	SMTP_STARTTLS=1 \
-	SMTP_FROM=cinfo@example.com \
-	SMTP_USERNAME=cinfo@example.com \
-	SMTP_PASSWORD=changeme \
-	SMTPSSL_VER=TLSv1.2 \
 	ADMIN_EMAIL=info@h-mdm.com \
 	PROTOCOL=https \
 	HTTPS_LETSENCRYPT=true \
@@ -32,9 +23,7 @@ ENV	INSTALL_LANGUAGE=en \
 	HTTPS_CERT=cert.pem \
 	HTTPS_FULLCHAIN=fullchain.pem \
 	HTTPS_PRIVKEY=privkey.pem \
-	MQTT_PORT=31000 \
-	MQTT_SERVER_URI=tcp://0.0.0.0:31000 \
-	MQTT_ADMIN_PASSWORD=dd3V5YDkrX
+	MQTT_SERVER_URI=tcp://0.0.0.0:31000
 
 # Set to 1 to force updating the config files
 # If not set, they will be created only if there's no files

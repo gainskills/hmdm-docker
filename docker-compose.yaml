@@ -36,9 +36,8 @@ services:
         done
 
   postgresql:
-    # Existing deployments without POSTGRES_IMAGE remain on 12 so their data
-    # directory is not opened by an incompatible major version.
-    image: ${POSTGRES_IMAGE:-postgres:12-alpine}
+    # Pin the current major version in .env until the database is migrated.
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${SQL_USER:?Set SQL_USER in .env}
@@ -59,6 +58,7 @@ services:
       # Uncomment this port forwarding if you want to use plain HTTP instead of HTTPS
       #- 80:8080
       - 443:8443
+      # Publish the embedded broker port. Omit this mapping for an external broker.
       - "${MQTT_PORT:-31000}:${MQTT_PORT:-31000}"
     # Reach the embedded MQTT broker locally using its TLS certificate hostname.
     extra_hosts:
@@ -104,22 +104,20 @@ services:
       DEVICE_ALLOWED_ADDRESS: ${DEVICE_ALLOWED_ADDRESS:-}
       UI_ALLOWED_ADDRESS: ${UI_ALLOWED_ADDRESS:-}
 
-      # Outgoing email.
-      SMTP_HOST: ${SMTP_HOST:-smtp.office365.com}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SSL: ${SMTP_SSL:-0}
-      SMTPSSL_VER: ${SMTPSSL_VER:-TLSv1.2}
-      SMTP_STARTTLS: ${SMTP_STARTTLS:-1}
-      SMTP_USERNAME: ${SMTP_USERNAME:?Set SMTP_USERNAME in .env}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:?Set SMTP_PASSWORD in .env}
-      SMTP_FROM: ${SMTP_FROM:-${SMTP_USERNAME:?Set SMTP_USERNAME in .env}}
+      # Optional outgoing email. The entrypoint supplies defaults and validates credentials.
+      SMTP_HOST:
+      SMTP_PORT:
+      SMTP_SSL:
+      SMTPSSL_VER:
+      SMTP_STARTTLS:
+      SMTP_USERNAME:
+      SMTP_PASSWORD:
+      SMTP_FROM:
 
       # false uses HMDM's embedded broker; true uses an external broker.
       MQTT_EXTERNAL: ${MQTT_EXTERNAL:-false}
-      # Embedded broker port, also used by the Docker port mapping above.
-      MQTT_PORT: ${MQTT_PORT:-31000}
-      # Embedded listener or external broker address; defaults to MQTT_PORT.
-      MQTT_SERVER_URI: ${MQTT_SERVER_URI:-tcp://0.0.0.0:${MQTT_PORT:-31000}}
+      # A full URI overrides the address and port for existing installations.
+      MQTT_SERVER_URI: "${MQTT_SERVER_URI:-${MQTT_SERVER_ADDRESS:-tcp://0.0.0.0}:${MQTT_PORT:-31000}}"
       MQTT_MSG_DELAY: ${MQTT_MSG_DELAY:-100}
       MQTT_ADMIN_PASSWORD: ${MQTT_ADMIN_PASSWORD:?Set MQTT_ADMIN_PASSWORD in .env}
 
