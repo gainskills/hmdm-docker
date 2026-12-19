@@ -121,7 +121,7 @@ The bundled Compose database uses port `5432` internally.
 2. If you want to use HTTPS, install certbot and generate the certificate for
 the domain where Headwind MDM should be installed.
 
-    certbot certonly --standalone --force-renewal -d your-mdm-domain.com
+    certbot certonly --standalone --force-renewal -d mdm.your-domain.com
 
 ## Credentials
 
@@ -157,16 +157,16 @@ defaults to `smtp.office365.com` and the sender defaults to the username.
 
 Build the image from this checkout and prepare `.env` as described above.
 For standalone Docker, use literal values in the env file. Replace both
-occurrences of `build.h-mdm.com` with your certificate hostname.
+occurrences of `mdm.your-domain.com` with your certificate hostname.
 
     docker run -d --env-file .env -p 443:8443 -p 31000:31000 \
-      --add-host build.h-mdm.com:127.0.0.1 -e BASE_DOMAIN=build.h-mdm.com \
+      --add-host mdm.your-domain.com:127.0.0.1 -e BASE_DOMAIN=mdm.your-domain.com \
       -e SQL_HOST=database.host -v /etc/letsencrypt:/etc/letsencrypt:ro \
       -v "$(pwd)/volumes/work:/usr/local/tomcat/work" \
       --name=hmdm headwindmdm/hmdm:0.1.7
 
 If everything is fine, Headwind MDM will become available via the url
-`https://your-mdm-domain.com` in a few seconds.
+`https://mdm.your-domain.com` in a few seconds.
 
 To view logs, use the command:
 
@@ -262,6 +262,28 @@ and HMDM_URL variables in the .env file. To get the trial URLs, credentials and
 license keys, please fill the form at
 
 https://h-mdm.com/contact-us/
+
+## Updating the software
+
+Before installing a web-panel update, confirm the release supports this
+Java 21 image and its MQTT and logging configuration. The updater compares
+version numbers only. A higher version alone does not establish compatibility.
+
+For a compatible release, select **Admin → Check for updates → Update**.
+After the download finishes, restart HMDM to process the pending update.
+
+    docker compose restart hmdm
+
+Reload the panel and check **Admin → About**. If the version is unchanged,
+inspect `docker compose logs hmdm` and review the [WAR selection rules](#choosing-a-server-version).
+A checksum pin or forced reconfiguration defers panel updates. If you edited
+`.env`, use `docker compose up -d hmdm` to apply the changes.
+
+To update Tomcat, rebuild the local Java 21 image and recreate HMDM.
+Check the [PostgreSQL version](#postgresql-major-versions) first.
+
+    docker build --pull -t headwindmdm/hmdm:0.1.7 .
+    docker compose up -d hmdm
 
 ## Attaching to the container
 

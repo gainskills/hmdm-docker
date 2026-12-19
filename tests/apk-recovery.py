@@ -8,7 +8,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = (REPO / 'docker-entrypoint.sh').read_text()
 INIT = SCRIPT[SCRIPT.index('if [ "$INSTALL_LANGUAGE"'):SCRIPT.index('# HTTPS uses')]
-APKS = ['hmdm-6.30-os.apk', 'pager-1.02.apk', 'phoneproxy-1.02.apk', 'LauncherRestarter-1.04.apk']
+APKS = ['hmdm-6.40-os.apk', 'pager-1.02.apk', 'phoneproxy-1.02.apk', 'LauncherRestarter-1.04.apk']
 
 
 class ApkRecovery(unittest.TestCase):
@@ -48,7 +48,7 @@ printf complete > "$output"
         requests.write_text('')
         env = dict(PATH=f'{self.work}:{os.defpath}', BASE_DIR=str(self.work),
                    TEMPLATE_DIR=str(REPO / 'templates'), INSTALL_LANGUAGE=lang,
-                   CLIENT_VERSION='6.30', HMDM_VARIANT='os', ADMIN_EMAIL='admin@example.test',
+                   CLIENT_VERSION='6.40', HMDM_VARIANT='os', ADMIN_EMAIL='admin@example.test',
                    PUBLIC_BASE_URL='https://public.test', HMDM_URL='https://mirror.test/app.war',
                    FORCE_RECONFIGURE=force, FAIL=fail, EMPTY=empty)
         result = subprocess.run(['sh', '-ec', INIT], env=env, capture_output=True, text=True)

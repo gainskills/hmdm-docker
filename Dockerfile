@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM tomcat:10.1-jdk21-temurin-noble
 
-ARG CLIENT_VERSION=6.36
+ARG CLIENT_VERSION=6.40
 # Supply private URLs at runtime. Retain the optional build argument for public builds.
 ARG HMDM_URL=
 
