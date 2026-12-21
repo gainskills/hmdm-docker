@@ -19,8 +19,7 @@ ENV	INSTALL_LANGUAGE=en \
 	HTTPS_CERT_PATH= \
 	HTTPS_CERT=cert.pem \
 	HTTPS_FULLCHAIN=fullchain.pem \
-	HTTPS_PRIVKEY=privkey.pem \
-	MQTT_SERVER_URI=tcp://0.0.0.0:31000
+	HTTPS_PRIVKEY=privkey.pem
 
 # HTTP and HTTPS connectors in templates/conf/server_template.xml,
 # followed by the default embedded MQTT port.
