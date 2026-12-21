@@ -214,7 +214,7 @@ before copying. Verify the saved file before proceeding.
 Start the new container from the same project directory.
 
     docker run -d --env-file .env -p 443:8443 -p 31000:31000 \
-      -e BASE_DOMAIN=mdm.your-domain.com \
+      --add-host mdm.your-domain.com:127.0.0.1 -e BASE_DOMAIN=mdm.your-domain.com \
       -e SQL_HOST=database.host -v /etc/letsencrypt:/etc/letsencrypt:ro \
       -v "$(pwd)/volumes/work:/usr/local/tomcat/work" \
       -v "$(pwd)/volumes/hmdm-config:/usr/local/tomcat/conf/Catalina/localhost" \
@@ -459,8 +459,12 @@ and standalone Docker. Keep the embedded port aligned with `MQTT_PORT` in
 Compose or publish it explicitly with `docker run -p 31000:31000`. Valid
 saved settings take precedence on restart. To change them, edit
 `mqtt.server.uri` and `mqtt.external` in the saved `ROOT.xml` as needed.
-Rebuild the image and recreate the container to apply the entrypoint and
-remove the previous loopback hostname mapping.
+
+Compose maps `BASE_DOMAIN` to `127.0.0.1` inside HMDM via `extra_hosts`.
+The standalone example uses `--add-host` for the same purpose. Android
+devices resolve the advertised MQTT hostname independently. If an external
+broker uses `BASE_DOMAIN`, adjust the mapping or use a separate broker
+hostname so HMDM can reach it. Recreate the container after mapping changes.
 
 ## Using custom SSL certificates in Docker Compose
 
