@@ -60,6 +60,9 @@ services:
       - 443:8443
       # Publish the embedded broker port. Omit this mapping for an external broker.
       - "${MQTT_PORT:-31000}:${MQTT_PORT:-31000}"
+    # Resolve the web hostname locally inside the HMDM container.
+    extra_hosts:
+      - "${BASE_DOMAIN:?Set BASE_DOMAIN in .env}:127.0.0.1"
     volumes:
       - ./volumes/work:/usr/local/tomcat/work
       - ./volumes/letsencrypt:/etc/letsencrypt:ro
