@@ -22,8 +22,7 @@ ENV	INSTALL_LANGUAGE=en \
 	HTTPS_CERT_PATH= \
 	HTTPS_CERT=cert.pem \
 	HTTPS_FULLCHAIN=fullchain.pem \
-	HTTPS_PRIVKEY=privkey.pem \
-	MQTT_SERVER_URI=tcp://0.0.0.0:31000
+	HTTPS_PRIVKEY=privkey.pem
 
 # Set to 1 to force updating the config files
 # If not set, they will be created only if there's no files

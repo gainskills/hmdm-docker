@@ -73,7 +73,7 @@ if [ -z "$BASE_DOMAIN" ]; then
 fi
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-$PROTOCOL://$BASE_DOMAIN}"
 HTTPS_CERT_PATH="${HTTPS_CERT_PATH:-/etc/letsencrypt/live/$BASE_DOMAIN}"
-MQTT_SERVER_URI=${MQTT_SERVER_URI:-tcp://0.0.0.0:31000}
+MQTT_SERVER_URI=${MQTT_SERVER_URI:-${MQTT_SERVER_ADDRESS:-tcp://$BASE_DOMAIN}:${MQTT_PORT:-31000}}
 MQTT_MSG_DELAY="${MQTT_MSG_DELAY:-100}"
 MQTT_CLIENT_TAG="${MQTT_CLIENT_TAG:-hmdm}"
 MQTT_EXTERNAL="${MQTT_EXTERNAL:-0}"
@@ -86,6 +86,27 @@ esac
 MQTT_ADDRESS=${MQTT_SERVER_URI#*://}
 MQTT_AUTHORITY=${MQTT_ADDRESS%%[/?#]*}
 MQTT_HOST_PORT=${MQTT_AUTHORITY##*@}
+
+# Android receives this host even when HMDM connects to its broker locally.
+mqtt_host() {
+    case "$1" in
+        \[*\]*) printf '%s' "${1%%]*}]" ;;
+        *) printf '%s' "${1%%:*}" ;;
+    esac
+}
+
+mqtt_local_host() {
+    case "$1" in
+        \[*\]) printf '%s\n' "$1" | grep -Eiq '^\[([0:]+:0*1?|::ffff:127(\.[0-9]+){3})\]$' ;;
+        *) printf '%s\n' "${1%.}" | grep -Eiq '^((.*\.)?localhost|0(\.0){0,3}|127(\.[0-9]+){0,3})$' ;;
+    esac
+}
+
+MQTT_DEVICE_HOST=$(mqtt_host "$MQTT_HOST_PORT")
+if [ -z "$MQTT_DEVICE_HOST" ] || mqtt_local_host "$MQTT_DEVICE_HOST"; then
+    echo "Set MQTT_SERVER_ADDRESS or MQTT_SERVER_URI to a host reachable from Android devices." >&2
+    exit 1
+fi
 case "${MQTT_HOST_PORT##*]}" in
     *:*) ;; # A colon outside IPv6 brackets marks an explicit port.
     *)
@@ -274,6 +295,27 @@ if grep -q 'name="ssl.pem.cert.path"' "$ROOT_XML" && ! grep -q 'name="ssl.pem.co
     sed -i \
         '/name="ssl.pem.cert.path"/a\    <Parameter name="ssl.pem.config.path" value="/var/lib/hmdm/mqtt/mqtt-broker.pemcfg"/>' \
         "$ROOT_XML"
+fi
+
+# Repair old embedded bind addresses only. Keep the saved scheme, port and mode.
+saved_mqtt_uri=$(sed -n '/^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.server\.uri"/s/.*[[:space:]]value="\([^"]*\)".*/\1/p' "$ROOT_XML")
+if [ -n "$saved_mqtt_uri" ]; then
+    saved_authority=${saved_mqtt_uri#*://}
+    saved_authority=${saved_authority%%[/?#]*}
+    saved_host=$(mqtt_host "${saved_authority##*@}")
+    if mqtt_local_host "$saved_host"; then
+        if grep '^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.external"' "$ROOT_XML" |
+            grep -Eiq '[[:space:]]value="(1|true|yes)"'; then
+            echo "External MQTT host in ROOT.xml must be reachable from Android devices. Update mqtt.server.uri." >&2
+            exit 1
+        fi
+        echo "Migrating embedded MQTT address for Android devices..."
+        case "$saved_authority" in
+            *@*) echo "Remove credentials from mqtt.server.uri in ROOT.xml before migration." >&2; exit 1 ;;
+        esac
+        device_host=$(xml_sed_escape "$MQTT_DEVICE_HOST")
+        sed -i -E '/^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.server\.uri"/s#(value="([a-zA-Z]+://)?)(\[[^]]+\]|[^:/"]+)#\1'"$device_host"'#' "$ROOT_XML"
+    fi
 fi
 
 if [ ! -s "$ROOT_XML" ]; then

@@ -59,11 +59,8 @@
 
     <Parameter name="plugin.photo.enable.places" value="0"/>
 
-    <!-- If Headwind MDM uses an embedded MQTT broker, this parameter is a
-    local address to which the server binds to listen on port 31000
-    (MQTT for Push notifications), for example, demo.h-mdm.com:31000
-    If an external MQTT server is used, this is the address of this MQTT server
-    -->
+    <!-- Device-facing broker URI in both modes, for example ssl://mqtt.example.com:31000.
+         The embedded broker handles its own listener and local client connection. -->
     <Parameter name="mqtt.server.uri" value="_MQTT_SERVER_URI_"/>
 
     <!-- Fast device search by last characters, here's the length -->

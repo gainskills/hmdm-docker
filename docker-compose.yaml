@@ -60,9 +60,6 @@ services:
       - 443:8443
       # Publish the embedded broker port. Omit this mapping for an external broker.
       - "${MQTT_PORT:-31000}:${MQTT_PORT:-31000}"
-    # Reach the embedded MQTT broker locally using its TLS certificate hostname.
-    extra_hosts:
-      - "${BASE_DOMAIN:?Set BASE_DOMAIN in .env}:127.0.0.1"
     volumes:
       - ./volumes/work:/usr/local/tomcat/work
       - ./volumes/letsencrypt:/etc/letsencrypt:ro
@@ -116,8 +113,8 @@ services:
 
       # false uses HMDM's embedded broker; true uses an external broker.
       MQTT_EXTERNAL: ${MQTT_EXTERNAL:-false}
-      # A full URI overrides the address and port for existing installations.
-      MQTT_SERVER_URI: "${MQTT_SERVER_URI:-${MQTT_SERVER_ADDRESS:-tcp://0.0.0.0}:${MQTT_PORT:-31000}}"
+      # Device-facing URI in both modes. A full URI overrides the split settings.
+      MQTT_SERVER_URI: "${MQTT_SERVER_URI:-${MQTT_SERVER_ADDRESS:-tcp://${BASE_DOMAIN:?Set BASE_DOMAIN in .env}}:${MQTT_PORT:-31000}}"
       MQTT_MSG_DELAY: ${MQTT_MSG_DELAY:-100}
       MQTT_ADMIN_PASSWORD: ${MQTT_ADMIN_PASSWORD:?Set MQTT_ADMIN_PASSWORD in .env}
 

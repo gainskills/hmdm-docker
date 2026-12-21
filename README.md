@@ -156,11 +156,10 @@ defaults to `smtp.office365.com` and the sender defaults to the username.
 **Please set up your domain name when running Headwind MDM!**
 
 Build the image from this checkout and prepare `.env` as described above.
-For standalone Docker, use literal values in the env file. Replace both
-occurrences of `mdm.your-domain.com` with your certificate hostname.
+For standalone Docker, use literal values in the env file. Replace `mdm.your-domain.com` with your certificate hostname.
 
     docker run -d --env-file .env -p 443:8443 -p 31000:31000 \
-      --add-host mdm.your-domain.com:127.0.0.1 -e BASE_DOMAIN=mdm.your-domain.com \
+      -e BASE_DOMAIN=mdm.your-domain.com \
       -e SQL_HOST=database.host -v /etc/letsencrypt:/etc/letsencrypt:ro \
       -v "$(pwd)/volumes/work:/usr/local/tomcat/work" \
       --name=hmdm headwindmdm/hmdm:0.1.7
@@ -334,11 +333,11 @@ Rendering and migration use a temporary file in the same directory and
 replace the saved file only after these steps succeed. Keep the directory
 writable by the container account.
 
-Back up this file before upgrading. For the original template with a bare
-MQTT address such as `0.0.0.0:31000`, startup keeps the saved host and port.
-It assumes an embedded broker when the saved mode is absent and adds
-`ssl://` for embedded HTTPS or `tcp://` otherwise. For a custom external
-broker using TLS, set its full URI and external mode before upgrading.
+Back up this file before upgrading. For legacy bare MQTT addresses, startup
+adds `ssl://` for embedded HTTPS or `tcp://` otherwise. A missing mode
+defaults to embedded. For an embedded wildcard or loopback address, startup
+replaces the host with the configured MQTT host, keeping the saved port and
+scheme. An external broker with a local address requires manual correction.
 The migration fills missing PEM paths, MQTT admin password and JWT signing
 key from startup settings. Existing credentials take precedence. Replacing
 a previous JWT signing key invalidates existing sessions.
@@ -347,26 +346,41 @@ Restarting the container applies the changes. To avoid loss of changes, make sur
 the `FORCE_RECONFIGURE` flag is not set in the `.env` file (this flag forces
 the container to reset the XML config file to its default state).
 
-## Configuring the MQTT port
+## Configuring MQTT
 
-With Compose, set `MQTT_PORT=32000` in `.env` to change both the embedded
-listener and the published port. The default is `31000`. Compose combines
-`MQTT_SERVER_ADDRESS` (scheme and host only, default `tcp://0.0.0.0`) with
-the port and passes the resulting `MQTT_SERVER_URI` to HMDM. With HTTPS
-enabled, HMDM switches the embedded listener to `ssl://`.
+Android devices use the broker address in `mqtt.server.uri`. Use a hostname
+or IP reachable from the devices. Startup rejects local addresses such as
+`0.0.0.0`, `localhost` and `127.0.0.1`.
 
-An existing nonempty `MQTT_SERVER_URI` takes precedence for the broker URI.
-Unset it to use the split settings. Docker still publishes `MQTT_PORT`, so
-keep that port aligned with any explicit embedded URI. For an existing
-installation, also update `mqtt.server.uri` in the persisted `ROOT.xml`
-or deliberately regenerate it.
+For the embedded broker, the Java 21 server connects locally and the broker
+listens on all interfaces. The advertised hostname can differ from the web
+hostname. For example, set the following in `.env`:
 
-For an external broker, set `MQTT_EXTERNAL=true`, `MQTT_SERVER_ADDRESS=ssl://broker.example.com`
-and `MQTT_PORT=8883`. Remove the MQTT port mapping from the HMDM service
-to avoid publishing the remote broker's port locally.
+```dotenv
+BASE_DOMAIN=mdm.example.com
+MQTT_EXTERNAL=false
+MQTT_PORT=31000
+MQTT_SERVER_ADDRESS=ssl://mqtt.example.com
+```
 
-With standalone Docker, use `-e MQTT_SERVER_URI=tcp://0.0.0.0:32000` and
-`-p 32000:32000` for a custom embedded port.
+Point `mqtt.example.com` at the embedded broker and ensure its certificate
+covers that name. The bundled Certbot command requests only `BASE_DOMAIN`.
+For separate names, supply a certificate covering both or arrange issuance
+and renewal for both names.
+
+Omit `MQTT_SERVER_ADDRESS` to use `tcp://` with `BASE_DOMAIN`. Embedded
+HTTPS upgrades the scheme to `ssl://`. The default port is `31000`.
+For an external broker, both the server and devices use the configured host.
+Set `MQTT_EXTERNAL=true`, `MQTT_SERVER_ADDRESS=ssl://broker.example.com`
+and `MQTT_PORT=8883`. Omit the embedded port mapping from Compose.
+
+A full `MQTT_SERVER_URI` takes precedence over the split settings in Compose
+and standalone Docker. Keep the embedded port aligned with `MQTT_PORT` in
+Compose or publish it explicitly with `docker run -p 31000:31000`. Valid
+saved settings take precedence on restart. To change them, edit
+`mqtt.server.uri` and `mqtt.external` in the saved `ROOT.xml` as needed.
+Rebuild the image and recreate the container to apply the entrypoint and
+remove the previous loopback hostname mapping.
 
 ## Using custom SSL certificates in Docker Compose
 
@@ -401,9 +415,3 @@ watches the referenced certificate and private-key files for changes and reloads
 them in-process. No shared MQTT volume or Certbot MQTT hook is required. The
 generated configuration is recreated when the container is replaced; it does not
 need to be persisted. Existing `ssl.pem.config.path` customizations are preserved.
-
-Compose uses `extra_hosts` to resolve `BASE_DOMAIN` to `127.0.0.1` inside HMDM,
-allowing local MQTT connections to use the TLS certificate hostname. Docker
-manages this mapping; the entrypoint does not edit `/etc/hosts`. Adjust or remove
-the mapping if that hostname must reach another server, such as an external
-MQTT broker. Recreate the HMDM container after changing `extra_hosts`.
