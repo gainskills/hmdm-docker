@@ -3,3 +3,4 @@ volumes/
 .git/
 .claude/
 tests/
+overrides/

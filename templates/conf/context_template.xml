@@ -134,8 +134,8 @@
     <Parameter name="send.stats" value="_SEND_STATISTICS_"/>
 
     <!-- Email templates for self-signup flow -->
-    <Parameter name="email.recovery.subj" value="/usr/local/tomcat/work/emails/en/recovery_subj.txt"/>
-    <Parameter name="email.recovery.body" value="/usr/local/tomcat/work/emails/en/recovery_body.txt"/>
+    <Parameter name="email.recovery.subj" value="/usr/local/tomcat/work/emails/_INSTALL_LANGUAGE_/recovery_subj.txt"/>
+    <Parameter name="email.recovery.body" value="/usr/local/tomcat/work/emails/_INSTALL_LANGUAGE_/recovery_body.txt"/>
     <!-- <Parameter name="email.signup.subj" value=""/> -->
     <!-- <Parameter name="email.signup.body" value=""/> -->
     <!-- <Parameter name="email.signup.complete.subj" value=""/> -->

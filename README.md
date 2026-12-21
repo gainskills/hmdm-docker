@@ -6,20 +6,20 @@ to run Headwind MDM on any Linux.
 
 Headwind MDM project URL: https://h-mdm.com
 
+> **V7 integration in progress.** Use an isolated test environment with fresh
+> storage. Logging, MQTT and full database initialization still need
+> end-to-end testing. Do not use this branch to upgrade a live deployment yet.
+
 ## TL;DR
 
-For a quick start, proceed directly to the ["Running with the most common options by Docker Compose"](#quickstart) section.
+See the [Docker Compose quick start](#quickstart) for an isolated v7 test installation.
 
 ## Summary
 
-The image is based on Ubuntu 24.04, Tomcat 10.1, and Java 21.
-
-It doesn't include PostgreSQL and certbot, so they need to be started in
-separate containers or on the host machine.
-
-As an alternative, you can use docker-compose to run Headwind MDM and all
-required packages (certbot, PostgreSQL) on a fresh virtual machine with the
-most common options (see below).
+The image runs Tomcat 10.1 and Java 21 on Ubuntu 24.04. It includes the
+PostgreSQL client. Docker Compose runs the database server and Certbot as
+separate services. With standalone Docker, provide a reachable database
+and arrange certificate issuance and renewal separately.
 
 ## Building the image from the source code
 
@@ -28,14 +28,14 @@ arguments can expose URLs through image metadata and build history.
 
 To build with the Dockerfile defaults, run
 
-    docker build -t headwindmdm/hmdm:0.1.7 .
+    docker build -t hmdm:v7-local .
 
-Alternatively, run `./docker-build-local.sh` for a clean build using the
-script's launcher version. It tags the same image as
-`headwindmdm/hmdm:0.1.7` for Compose and `hanbaobao2005/hmdm:java21-261010`
-for existing workflows. Both local tags will point to the new build.
-Compose supplies `HMDM_URL` and `CLIENT_VERSION` from `.env` at runtime,
-overriding the image defaults.
+Alternatively, run `./docker-build-local.sh` for a clean build. Compose uses
+the local `hmdm:v7-local` tag. Existing Java 21 images keep their own tags.
+
+The image includes Tomcat and the release updater. The updater downloads the
+application and shared libraries together at startup. Keep download credentials
+in your local environment. Never include them in the build context.
 
 ## PostgreSQL major versions
 
@@ -62,72 +62,94 @@ or use `pg_upgrade`. Keep the original data until the migration is verified.
 
 ## Choosing a server version
 
-Follow the [upstream example](https://github.com/h-mdm/hmdm-docker/blob/master/.env.example)
-by including the server release in the WAR filename. For this Java 21 image,
-set `HMDM_URL` in `.env` to a compatible build, for example
+Set both variables in `.env` for Compose or pass them to `docker run`.
+The example selects the official 7.04 installer containing **7.04.5** and
+106 shared JARs. A standalone 7.04.1 WAR is incompatible with this workflow.
 
 ```dotenv
-HMDM_URL=https://downloads.example.com/files/hmdm-java21-5.41.1.1-os.war
+HMDM_URL=https://h-mdm.com/files/hmdm-7.04-install-ubuntu.zip
+HMDM_SHA256=e80f298dc3ab03b609a4057cf443a5adc52f543b0ca0f9c727a4645f4663c56a
 ```
 
-Replace the example URL with your Java 21 build including its dependencies,
-Logback and Artemis PEM support. The official v7 WAR requires a different
-deployment. Compose requires a nonempty `HMDM_URL`.
+For a custom build, publish one ZIP with the same layout. Include exactly
+one versioned WAR and one or more JARs directly in `lib/`.
 
-To change releases, update the URL and, if configured, `HMDM_WAR_SHA256` to
-match the new WAR. Run `docker compose up -d hmdm` to apply the change.
-No image rebuild or separate server version setting is needed. `CLIENT_VERSION`
-selects the Android launcher.
+```text
+hmdm-install/
+├── hmdm-java21-7.04.1.1-os.war
+├── lib/
+│   ├── first.jar
+│   └── second.jar
+└── install/
+    ├── sql/
+    │   ├── hmdm_init.en.sql
+    │   └── hmdm_init.ru.sql
+    └── emails/
+        ├── en/
+        └── ru/
+```
 
-Normal startup compares numeric releases in filenames such as
-`hmdm-5.41.1-os.war` and `hmdm-java21-5.41.1.1-os.war`. The newer release wins
-across the installed WAR, configured URL and pending web-panel update. Equal
-versions keep the installed build. Use a new version for each release.
+Generate the archive checksum with `sha256sum release.zip` on the trusted
+build machine. Use the 64 hexadecimal characters for `HMDM_SHA256`. This
+replaces `HMDM_WAR_SHA256`. If the publisher changes a ZIP at the same URL,
+review the new release before changing the digest.
 
-The entrypoint caches downloads by full URL. A relative symlink in
-`volumes/work/cache/active.war` records which cached WAR to restore after
-container recreation. Keep this directory with your application data. On the
-first startup with these scripts, an existing `ROOT.war` is matched against
-cached files by content. If the old container was already removed, only its
-persisted files are available. Back up any web-panel update that exists only
-in that container before replacing it.
+At startup the updater verifies `volumes/work/cache/<sha256>.zip`, downloading
+a replacement if the cache is absent or corrupt. It extracts the WAR, JARs, SQL and
+email templates into a new container-local directory. It keeps the original WAR filename
+and exposes it to Tomcat as `ROOT.war`. A single link selects the webapps and
+library directories together. The installer scripts are never executed.
+A failed download, checksum mismatch or extraction error stops startup before
+switching releases. This check does not validate application startup or database
+compatibility. The updater checks paths and duplicate entries inside the
+outer ZIP, WAR and shared JARs, and reads each WAR and JAR to verify its
+integrity before publishing a new cache entry.
 
-An unversioned URL such as `https://example.com/download?id=123` works for
-initial installation. Restarts reuse the cached WAR even when the URL lacks
-a `.war` suffix. If either version is unknown, the script keeps the active
-WAR and logs the skipped comparison. To select a
-specific build, including a downgrade, use one of these options.
+For release ZIPs and first-run APKs, `wget` allows up to three attempts
+per file for retryable failures, with up to five seconds between attempts.
+DNS lookup and connection setup each have a 10-second timeout. The 60-second
+read timeout measures inactivity, so an active transfer can take longer.
+If a download fails, startup stops and removes the partial download. A
+container restart starts a new set of attempts for any files still needed.
 
-- Set `HMDM_WAR_SHA256` to require the exact configured WAR. A checksum mismatch
-  after downloading stops startup. Web-panel updates wait until the pin is removed.
-- Set `FORCE_RECONFIGURE=true` for one startup to download the configured WAR
-  again. This also regenerates application configuration. A checksum pin still
-  applies. Turn the flag off afterward. A pending newer web-panel update can
-  then apply on the next startup.
+### Inspecting the release cache
+
+    docker compose exec hmdm /opt/hmdm/update-web-app-docker.sh --list-cache
+
+This read-only command lists the SHA-256, size in bytes, WAR filename and
+JAR count for each checksum-named ZIP. It verifies the outer checksum and
+layout and flags mismatches. Full WAR and JAR checks run at deployment.
+A cached release is not proof of a successful application start.
+
+Old ZIPs stay available for rollback. Monitor disk usage in
+`volumes/work/cache/`. Keep the current ZIP and any rollback versions
+you need. Reverting a ZIP does not revert database changes.
 
 ## Prerequisites
 
-1. Create the PostgreSQL database for Headwind MDM, and use the environment
-variables SQL_HOST, SQL_BASE, SQL_USER, SQL_PASS to define the database access
-credentials.
+**Docker Compose** creates the PostgreSQL database on first startup with
+empty storage. It uses the service name `postgresql` and internal port
+`5432`. The bundled Certbot service requests the certificate for
+`BASE_DOMAIN`. Point that hostname at the server and make port 80 available
+to Certbot, or follow the [custom certificate instructions](#using-custom-ssl-certificates-in-docker-compose).
 
-The default database name and user are both `hmdm`. Set `SQL_HOST` to the
-database host reachable from the container. For standalone Docker, set
-`SQL_PORT` if PostgreSQL listens on a port other than `5432`. The readiness
-check and newly generated JDBC URL use this port. If you change ports on
-an existing installation, also update `JDBC.url` in the saved `ROOT.xml`.
-The bundled Compose database uses port `5432` internally.
+**Standalone Docker** requires an existing PostgreSQL database. Set
+`SQL_HOST` to a host reachable from the container. With the example network
+settings, `localhost` refers to the HMDM container itself. Set `SQL_BASE`,
+`SQL_USER` and `SQL_PASS` for your database and use `SQL_PORT` if it listens
+on a port other than `5432`. On an existing installation, keep `JDBC.url`
+in the saved `ROOT.xml` in sync with the host, port and database name.
 
-2. If you want to use HTTPS, install certbot and generate the certificate for
-the domain where Headwind MDM should be installed.
+For standalone HTTPS with Certbot, request the certificate on the host
+before starting HMDM. Replace the hostname with your own.
 
-    certbot certonly --standalone --force-renewal -d mdm.your-domain.com
+    certbot certonly --standalone -d mdm.your-domain.com
 
 ## Credentials
 
 For a new installation, copy `.env.example` to `.env` and restrict access with
 `chmod 600 .env`. Set `HMDM_URL`, `BASE_DOMAIN`, `ADMIN_EMAIL` and all four required secrets.
-The entrypoint checks these secrets before running the WAR updater.
+The entrypoint checks these secrets before running the ZIP updater.
 
 - `SQL_PASS` must match the PostgreSQL user. For a new Compose database this
   value also sets its initial password.
@@ -144,6 +166,26 @@ requires updating the corresponding service. Existing `ROOT.xml` values persist
 until you explicitly edit or regenerate the configuration. Changing `.env`
 alone does not rotate them.
 
+### Rotating database credentials
+
+Before publishing a staged `ROOT.xml` or waiting for PostgreSQL, startup
+checks that `JDBC.url`, `JDBC.username` and `JDBC.password` each appear once
+and match the container environment. A mismatch stops startup and leaves the
+saved context intact. The error identifies the field without showing its value.
+Matching values alone do not establish that PostgreSQL accepts them.
+
+1. Schedule downtime, stop HMDM with `docker compose stop hmdm`, and securely
+   back up `.env` and `volumes/hmdm-config/ROOT.xml`.
+2. Change the password for the application role in PostgreSQL. If switching
+   roles, verify the new role has the required database and schema permissions.
+3. Update `SQL_USER` and `SQL_PASS` in `.env` and the corresponding
+   `JDBC.username` and `JDBC.password` in the saved context. XML-escape
+   attribute values and keep both files private. Check for exported shell
+   variables that could override `.env`. Leave `FORCE_RECONFIGURE=false`
+   to preserve custom settings.
+4. Run `docker compose up -d hmdm` and check `docker compose ps` and
+   `docker compose logs hmdm`. Confirm that HMDM can read existing data.
+
 Outgoing email is optional. Leave `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`
 and `SMTP_FROM` blank to skip mail setup. Password recovery by email requires a
 working mail service. To configure it, supply both login fields. The host
@@ -151,26 +193,37 @@ defaults to `smtp.office365.com` and the sender defaults to the username.
 
 ## Running the Docker container
 
-**Works with the external PostgreSQL database only. Default database installation on localhost DOES NOT WORK!**
-
-**Please set up your domain name when running Headwind MDM!**
-
 Build the image from this checkout and prepare `.env` as described above.
-For standalone Docker, use literal values in the env file. Replace both
-occurrences of `mdm.your-domain.com` with your certificate hostname.
+For standalone Docker, use literal values in the env file. In the example
+below, replace `database.host` with your PostgreSQL host and both occurrences
+of `mdm.your-domain.com` with your certificate hostname.
+
+The writable `volumes/hmdm-config` directory keeps `ROOT.xml` across
+container recreation. For a fresh installation, skip to `docker run`.
+
+**Existing standalone installations only.** If `ROOT.xml` lives inside
+the old container, save it **before removing that container**. From the
+project directory, copy the file from the container named `hmdm` into a
+new private directory. If the directory already exists, review its contents
+before copying. Verify the saved file before proceeding.
+
+    mkdir -p volumes
+    mkdir -m 700 volumes/hmdm-config && \
+      docker cp hmdm:/usr/local/tomcat/conf/Catalina/localhost/ROOT.xml volumes/hmdm-config/
+
+Start the new container from the same project directory.
 
     docker run -d --env-file .env -p 443:8443 -p 31000:31000 \
       --add-host mdm.your-domain.com:127.0.0.1 -e BASE_DOMAIN=mdm.your-domain.com \
       -e SQL_HOST=database.host -v /etc/letsencrypt:/etc/letsencrypt:ro \
       -v "$(pwd)/volumes/work:/usr/local/tomcat/work" \
-      --name=hmdm headwindmdm/hmdm:0.1.7
+      -v "$(pwd)/volumes/hmdm-config:/usr/local/tomcat/conf/Catalina/localhost" \
+      --name=hmdm hmdm:v7-local
 
-If everything is fine, Headwind MDM will become available via the url
-`https://mdm.your-domain.com` in a few seconds.
+Once the container reports healthy in `docker ps`, open
+`https://mdm.your-domain.com` using your hostname. To follow startup, run
 
-To view logs, use the command:
-
-    docker logs hmdm
+    docker logs -f hmdm
 
 Stop and start the container:
 
@@ -187,30 +240,57 @@ The container is configured by the environment variables.
 
 See `.env.example` for common settings and `docker-compose.yaml` for required values.
 
-## First start and subsequent starts
+## Customer initialization
 
-At first start, Headwind MDM performs the initialization:
+Set `INSTALL_LANGUAGE=en` or `ru` before first startup. This selects the
+initial SQL and the recovery email paths in newly generated `ROOT.xml`.
+The release should include `recovery_subj.txt` and `recovery_body.txt`
+for each language. Signup templates are copied when supplied. Signup
+parameters remain disabled in the Docker context by default.
 
-  - Creates the config files using the environment
-  - Initializes the database
+Compose mounts `./overrides` read-only at `/opt/hmdm/overrides`. Standalone
+Docker users can add `-v "$(pwd)/overrides:/opt/hmdm/overrides:ro"`.
+Add only the files a customer needs to customize, for example:
 
-Subsequent starts of the container skip this step, but you can force the
-configuration renewal by setting the following environment variable:
+```text
+overrides/
+├── sql/hmdm_init.en.sql
+└── emails/ru/recovery_subj.txt
+```
 
-FORCE_RECONFIGURE=true
+Each override replaces the corresponding release file. Treat SQL overrides
+as trusted executable database code. Start with the target release's SQL,
+then adapt and test the customer defaults. The older SQL and email templates
+in this repository remain available for reference. The v7 entrypoint uses
+the release and override directories only.
 
-When this variable is set to true, the configuration is always re-created by the
-Headwind MDM entry point script.
+For an empty database, Docker prepares `volumes/work/init.sql` once. HMDM
+runs it after creating its schema. Docker skips SQL and APK preparation
+when the database has HMDM settings. If the public schema already contains
+tables but has no HMDM settings, startup stops for review. Check the database,
+mounts and backups before retrying. An existing initialization marker with
+an empty database or a saved JDBC URL inconsistent with the environment
+also requires review. Never execute the initialization scripts manually on
+an existing customer database. Both official templates delete configurations.
+
+Existing email files and context settings are preserved by default. After
+backing up your configuration, set `FORCE_RECONFIGURE=true` for one startup
+to regenerate the context and refresh supplied email templates. Turn it
+off afterward. It does not overwrite `init.sql` or change existing customer
+database records. Language changes do not translate stored records.
 
 ### Recovering interrupted APK downloads
 
-On first startup, the entrypoint downloads missing APKs from `https://h-mdm.com/files/`,
-independently of the WAR host.
-It publishes each file after a successful, nonempty download and publishes
-`volumes/work/init.sql` last. If a download fails, restore access to the APK
-host and restart HMDM. Completed files are reused. If a forced refresh fails,
-keep `FORCE_RECONFIGURE=true` for the retry because the previous SQL file is
-preserved. Turn it off after success.
+The renderer supports the official `_HMDM_VERSION_`, `_HMDM_APK_` and
+`_ADMIN_EMAIL_` placeholders and the older `_HMDM_CLIENT_VERSION_` and
+`_HMDM_VARIANT_` placeholders. It downloads missing APKs referenced by
+single-quoted `https://h-mdm.com/files/<filename>.apk` URLs, then rewrites those
+links to the public server URL. Other URLs, including kiosk start pages,
+remain unchanged. Each new download must have readable Android package
+metadata according to `aapt dump badging` before publication. This check
+does not verify the publisher or signature. Existing nonempty APKs are
+reused without revalidation. SQL is published last. Restart after an interrupted
+download to reuse completed files.
 
 Older versions could leave a partial APK under its final name or publish
 `init.sql` with missing APKs. Existing files are preserved, so inspect the
@@ -232,77 +312,74 @@ For a new installation, build the image from this checkout so the container
 uses the updated entrypoint.
 
     cd hmdm-docker
-    docker build -t headwindmdm/hmdm:0.1.7 .
+    docker build -t hmdm:v7-local .
     cp -n .env.example .env
     chmod 600 .env
-    vim .env              # Set HMDM_URL, BASE_DOMAIN, ADMIN_EMAIL and required secrets
+    vim .env              # Verify HMDM_URL and HMDM_SHA256. Set BASE_DOMAIN, ADMIN_EMAIL and required secrets
     docker compose config --quiet
     docker compose up
 
-The command `docker compose up` will start Headwind MDM in the interactive
-mode where you can easily trace and fix errors.
+The last command starts the stack in the foreground and displays logs.
+To run in the background instead, use `docker compose up -d`. Check service
+health and follow the HMDM logs with
 
-Once Headwind MDM start is successful, you can start it in the background
-(detached) mode by using the command:
+    docker compose ps
+    docker compose logs -f hmdm
 
-    docker-compose up -d
+To stop the stack while keeping the containers and data, run
 
-To view logs, use the command:
-
-    docker-compose logs hmdm -f
-
-To stop (but not remove) the service, use the command:
-
-    docker-compose stop
+    docker compose stop
 
 ## Using this Docker container with the Premium version
 
 To run Premium version, you need to change the HMDM_VARIANT, DOWNLOAD_CREDENTIALS
-and HMDM_URL variables in the .env file. To get the trial URLs, credentials and
+and HMDM_URL and HMDM_SHA256 variables in the .env file. To get the trial URLs, credentials and
 license keys, please fill the form at
 
 https://h-mdm.com/contact-us/
 
+## Application health
+
+Check `docker compose ps` or inspect the most recent probe results:
+
+    docker inspect --format '{{json .State.Health}}' "$(docker compose ps -q hmdm)"
+
+The image checks the local HMDM API and PostgreSQL every 30 seconds. It
+expects HTTP 200, status `OK` and a version from `/rest/public/about`, then
+uses the configured database credentials to check for a row in
+`public.settings`. Each check has a 10-second timeout. Docker allows a
+120-second startup period and marks the container unhealthy after three
+consecutive counted failures. An unhealthy status alone does not restart it.
+
+The API check uses loopback port 8080, including in HTTPS deployments.
+Keep the local endpoint accessible when configuring IP restrictions.
+No additional host port is needed. This probe does not test the public
+HTTPS certificate, the application's JDBC connection pool, MQTT or device delivery.
+
 ## Updating the software
 
-Before installing a web-panel update, confirm the release supports this
-Java 21 image and its MQTT and logging configuration. The updater compares
-version numbers only. A higher version alone does not establish compatibility.
+Back up your database and persistent files. Change `HMDM_URL` and
+`HMDM_SHA256` together in `.env`, then run `docker compose up -d hmdm`.
+Changing a ZIP does not require an image rebuild. The digest selects the
+exact release, even if its WAR version is older. Check database compatibility
+before reverting to a previous ZIP.
 
-For a compatible release, select **Admin → Check for updates → Update**.
-After the download finishes, restart HMDM to process the pending update.
-
-    docker compose restart hmdm
-
-Reload the panel and check **Admin → About**. If the version is unchanged,
-inspect `docker compose logs hmdm` and review the [WAR selection rules](#choosing-a-server-version).
-A checksum pin or forced reconfiguration defers panel updates. If you edited
-`.env`, use `docker compose up -d hmdm` to apply the changes.
+WAR-only web-panel updates are disabled. Any pending update is left untouched.
+Check `docker compose logs hmdm` for the deployed WAR filename and JAR count.
 
 To update Tomcat, rebuild the local Java 21 image and recreate HMDM.
 Check the [PostgreSQL version](#postgresql-major-versions) first.
 
-    docker build --pull -t headwindmdm/hmdm:0.1.7 .
+    docker build --pull -t hmdm:v7-local .
     docker compose up -d hmdm
 
 ## Attaching to the container
 
-You may need to attach to the container to change the Headwind MDM configuration
-in order to adjust some advanced settings.
+To open a shell in the running HMDM service, use
 
-To find the container ID, use the command
+    docker compose exec hmdm /bin/bash
 
-    docker ps
-
-Find the container ID of the image headwindmdm/hmdm:0.1.7, then run the command
-
-    docker exec -it containerid /bin/bash
-
-For example:
-
-    docker exec -it e81d47acec21 /bin/bash
-
-Notice: the container needs to be started before attaching to it.
+For the standalone example, use `docker exec -it hmdm /bin/bash`.
 
 ## Resetting the container
 
@@ -318,12 +395,12 @@ Only `y` or `yes` deletes `volumes/letsencrypt`, including any custom keys there
 The script runs `docker compose down --remove-orphans -v --rmi all`. If that
 command fails, the script exits before deleting bind-mounted directories.
 After successful shutdown it permanently removes `volumes/db`, `volumes/work`
-(including cached WARs), and `volumes/hmdm-config` (including `ROOT.xml`).
+(including cached ZIPs), and `volumes/hmdm-config` (including `ROOT.xml`).
 It keeps `.env`. Rebuild the local image before starting the stack again.
 
 To regenerate configuration while retaining the database, use
-`FORCE_RECONFIGURE=true` for one startup instead. This also downloads the
-configured WAR again. Turn the flag off afterward.
+`FORCE_RECONFIGURE=true` for one startup instead. This reuses a verified cached
+ZIP. Turn the flag off afterward.
 
 ## Configuring Headwind MDM
 
@@ -343,9 +420,10 @@ The migration fills missing PEM paths, MQTT admin password and JWT signing
 key from startup settings. Existing credentials take precedence. Replacing
 a previous JWT signing key invalidates existing sessions.
 
-Restarting the container applies the changes. To avoid loss of changes, make sure
-the `FORCE_RECONFIGURE` flag is not set in the `.env` file (this flag forces
-the container to reset the XML config file to its default state).
+After editing the mounted `ROOT.xml`, keep `FORCE_RECONFIGURE=false` and
+run `docker compose restart hmdm`. After changing `.env`, run
+`docker compose up -d hmdm` to apply the new container environment.
+Existing context settings persist unless you edit or regenerate them.
 
 ## Configuring the MQTT port
 
@@ -370,18 +448,23 @@ With standalone Docker, use `-e MQTT_SERVER_URI=tcp://0.0.0.0:32000` and
 
 ## Using custom SSL certificates in Docker Compose
 
-To use custom SSL certificates
+1. If the Compose Certbot service is running, stop it with
+   `docker compose stop certbot` before editing the Compose file. Comment
+   out the entire `certbot` service in `docker-compose.yaml`.
+2. Keep `PROTOCOL=https` and set `HTTPS_LETSENCRYPT=false` in `.env`.
+   This flag controls only whether HMDM waits for files. With the default
+   `true`, HMDM checks every five seconds until all three files exist.
+   With `false`, a missing file stops startup and the log identifies its path.
+3. Place the server certificate (`cert.pem`), full chain (`fullchain.pem`)
+   and private key (`privkey.pem`) in PEM format under
+   `./volumes/letsencrypt/live/<BASE_DOMAIN>/`. Replace `<BASE_DOMAIN>`
+   with the hostname from `.env`. Keep the existing read-only HMDM mount.
+4. Run `docker compose up -d hmdm` to apply the settings. Arrange renewal
+   with your certificate provider.
 
-- Comment out the whole certbot: section in docker-compose.yaml
-- Create the subdirectory ./volumes/letsencrypt/live/your-domain.com/
-- Copy the private key, certificate, and full certificate chain
-- in the PEM (base64) format to that subdirectory. Use the following names:
-- cert.pem, fullchain.pem, privkey.pem
-- Set `HTTPS_LETSENCRYPT=false` in `.env`
-
-If the files are mounted somewhere else inside the HMDM container, set
-`HTTPS_CERT_PATH` to that container path. The certificate mount should be
-read-only in the HMDM container.
+For a different directory, mount it read-only in the HMDM service and set
+`HTTPS_CERT_PATH` to the path **inside the container**. For example, with
+`./certs:/cert:ro`, set `HTTPS_CERT_PATH=/cert`.
 
 To use plain HTTP, edit the contents of the docker-compose.yaml:
 
@@ -392,18 +475,6 @@ To use plain HTTP, edit the contents of the docker-compose.yaml:
 ## Certificate renewal
 
 The Compose Certbot service stays running and checks for renewal every 12 hours.
-Certbot only manages the certificates. HMDM mounts them read-only, and both Tomcat
-and the embedded MQTT broker use those PEM files directly.
-
-The PEM-capable HMDM application creates its own local
-`/var/lib/hmdm/mqtt/mqtt-broker.pemcfg` and parent directory at startup. Artemis
-watches the referenced certificate and private-key files for changes and reloads
-them in-process. No shared MQTT volume or Certbot MQTT hook is required. The
-generated configuration is recreated when the container is replaced; it does not
-need to be persisted. Existing `ssl.pem.config.path` customizations are preserved.
-
-Compose uses `extra_hosts` to resolve `BASE_DOMAIN` to `127.0.0.1` inside HMDM,
-allowing local MQTT connections to use the TLS certificate hostname. Docker
-manages this mapping; the entrypoint does not edit `/etc/hosts`. Adjust or remove
-the mapping if that hostname must reach another server, such as an external
-MQTT broker. Recreate the HMDM container after changing `extra_hosts`.
+Tomcat reads the mounted certificates directly. The official v7 WAR uses
+ActiveMQ Classic. The Java 21 fork's Artemis PEM reload settings do not
+provide MQTT TLS for this WAR. Keep the MQTT port private during testing.

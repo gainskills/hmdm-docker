@@ -2,10 +2,9 @@ services:
 
   # To use custom SSL certificates:
   # 1. Comment out the whole certbot: section
-  # 2. Create the subdirectory ./volumes/letsencrypt/live/your-domain.com/
-  # 3. Copy the private key, certificate, and full certificate chain
-  # in the PEM (base64) format to that subdirectory. Use the following names:
-  # cert.pem, fullchain.pem, privkey.pem
+  # 2. Set HTTPS_LETSENCRYPT=false in .env to skip waiting for certificate files.
+  # 3. Place cert.pem, fullchain.pem and privkey.pem under
+  #    ./volumes/letsencrypt/live/<BASE_DOMAIN>/ before starting HMDM.
   #
   # To use plain HTTP:
   # 1. Comment out the certbot: section
@@ -52,7 +51,8 @@ services:
       retries: 10
 
   hmdm:
-    image: headwindmdm/hmdm:0.1.7
+    image: hmdm:v7-local
+    pull_policy: never
     restart: unless-stopped
     ports:
       # Uncomment this port forwarding if you want to use plain HTTP instead of HTTPS
@@ -65,6 +65,8 @@ services:
       - "${BASE_DOMAIN:?Set BASE_DOMAIN in .env}:127.0.0.1"
     volumes:
       - ./volumes/work:/usr/local/tomcat/work
+      # Optional per-customer initialization SQL and email templates.
+      - ./overrides:/opt/hmdm/overrides:ro
       - ./volumes/letsencrypt:/etc/letsencrypt:ro
       - ./volumes/hmdm-config:/usr/local/tomcat/conf/Catalina/localhost
     depends_on:
@@ -90,13 +92,14 @@ services:
       # Application setup and deployment.
       ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL in .env}
       SHARED_SECRET: ${SHARED_SECRET:?Set SHARED_SECRET in .env}
+      INSTALL_LANGUAGE: ${INSTALL_LANGUAGE:-en}
       HMDM_VARIANT: ${HMDM_VARIANT:-os}
       FORCE_RECONFIGURE: ${FORCE_RECONFIGURE:-false}
-      # Explicitly set an empty value for public WAR downloads.
+      # Explicitly set an empty value for public ZIP downloads.
       DOWNLOAD_CREDENTIALS: ${DOWNLOAD_CREDENTIALS?Set DOWNLOAD_CREDENTIALS in .env (empty for public downloads)}
-      # These have no entrypoint fallback; empty values override image defaults.
+      # Select a verified release ZIP at startup.
       HMDM_URL: ${HMDM_URL:?Set HMDM_URL in .env}
-      HMDM_WAR_SHA256: ${HMDM_WAR_SHA256:-}
+      HMDM_SHA256: ${HMDM_SHA256:?Set HMDM_SHA256 in .env}
       CLIENT_VERSION: ${CLIENT_VERSION:?Set CLIENT_VERSION in .env}
 
       # Enrollment and optional IP address restrictions.

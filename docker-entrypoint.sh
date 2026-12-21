@@ -5,10 +5,15 @@ HMDM_DIR=/opt/hmdm
 TEMPLATE_DIR=$HMDM_DIR/templates
 TOMCAT_DIR=/usr/local/tomcat
 BASE_DIR=$TOMCAT_DIR/work
-CACHE_DIR=$BASE_DIR/cache
+INSTALL_LANGUAGE=${INSTALL_LANGUAGE:-en}
+case "$INSTALL_LANGUAGE" in
+    en|ru) ;;
+    *) echo "INSTALL_LANGUAGE must be en or ru" >&2; exit 1 ;;
+esac
+export INSTALL_LANGUAGE
 
 : "${SQL_PASS:?Set SQL_PASS}"
-SQL_PORT="${SQL_PORT:-5432}"
+export SQL_PORT="${SQL_PORT:-5432}"
 : "${SHARED_SECRET:?Set SHARED_SECRET}"
 : "${MQTT_ADMIN_PASSWORD:?Set MQTT_ADMIN_PASSWORD}"
 : "${JWT_SECRETKEY:?Set JWT_SECRETKEY}"
@@ -47,10 +52,6 @@ done
 
 if [ ! -f "$BASE_DIR/logback-hmdm.xml" ] || [ "$FORCE_RECONFIGURE" = "true" ]; then
     cp "$TEMPLATE_DIR/conf/logback_template.xml" "$BASE_DIR/logback-hmdm.xml"
-fi
-
-if [ ! -d "$BASE_DIR/emails" ] || [ "$FORCE_RECONFIGURE" = "true" ]; then
-    cp -r "$TEMPLATE_DIR/emails" "$BASE_DIR/"
 fi
 
 if [ ! -d "$TOMCAT_DIR/conf/Catalina/localhost" ]; then
@@ -124,6 +125,7 @@ else
     # Using Ctrl+A (hex 01) as a delimiter because it's almost never in a password
 	    DELIM=$(printf '\001')
 	    sed \
+	        -e "s${DELIM}_INSTALL_LANGUAGE_${DELIM}$INSTALL_LANGUAGE${DELIM}g" \
 	        -e "s${DELIM}_USAGE_SCENARIO_${DELIM}$(xml_sed_escape "$USAGE_SCENARIO")${DELIM}g" \
 	        -e "s${DELIM}_SECURE_ENROLLMENT_${DELIM}$(xml_sed_escape "$SECURE_ENROLLMENT")${DELIM}g" \
 	        -e "s${DELIM}_STRICT_TRANSPORT_SECURITY_${DELIM}$(xml_sed_escape "$STRICT_TRANSPORT_SECURITY")${DELIM}g" \
@@ -280,59 +282,14 @@ if [ ! -s "$ROOT_XML" ]; then
     echo "Empty ROOT.xml. Restore a backup or set FORCE_RECONFIGURE=true to regenerate it." >&2
     exit 1
 fi
+# Reject inconsistent credentials before publishing migrations or waiting for PostgreSQL.
+python3 "$HMDM_DIR/prepare-templates.py" --check-jdbc "$ROOT_XML"
 if [ -f "$context" ] && cmp -s "$ROOT_XML" "$context" && [ "$(stat -Lc %u "$context")" = "$(id -u)" ]; then
     [ "$(stat -Lc %a "$context")" = 600 ] || chmod 600 "$context"
 else
     mv -fT "$ROOT_XML" "$context"
 fi
 )
-
-if [ "$INSTALL_LANGUAGE" != "ru" ]; then
-    INSTALL_LANGUAGE=en
-fi
-
-if [ ! -f "$BASE_DIR/init.sql" ] || [ "$FORCE_RECONFIGURE" = "true" ]; then
-    (
-        # init.sql marks completed initialization. Keep the previous copy on failure.
-        sql_tmp=$(mktemp "$BASE_DIR/.init.sql.XXXXXX")
-        apk_tmp=
-        trap 'rm -f -- "$sql_tmp" ${apk_tmp:+"$apk_tmp"}' EXIT
-        sed \
-            -e "s#_ADMIN_EMAIL_#$ADMIN_EMAIL#g" \
-            -e "s#_HMDM_CLIENT_VERSION_#$CLIENT_VERSION#g" \
-            -e "s#_HMDM_VARIANT_#$HMDM_VARIANT#g" \
-            -e "s#_WEB_PROTOCOL_#$PROTOCOL#g" \
-            -e "s#_BASE_DOMAIN_#$BASE_DOMAIN#g" \
-            "$TEMPLATE_DIR/sql/hmdm_init.$INSTALL_LANGUAGE.sql" > "$sql_tmp"
-
-        # Use the upstream APK source independently of the WAR download host.
-        apk_paths=$(sed -n "s|.*'https://h-mdm[.]com\\(/files/[^/']*[.]apk\\)'.*|\\1|p" "$sql_tmp")
-        if [ -z "$apk_paths" ]; then
-            echo "No APK URLs found in the initialization template" >&2
-            exit 1
-        fi
-        while IFS= read -r apk_path; do
-            destination="$BASE_DIR$apk_path"
-            if [ -f "$destination" ]; then
-                continue
-            fi
-            apk_tmp=$(mktemp "$BASE_DIR/files/.apk.XXXXXX.part")
-            wget -O "$apk_tmp" "https://h-mdm.com$apk_path"
-            if [ ! -s "$apk_tmp" ]; then
-                echo "Empty APK download: $apk_path" >&2
-                exit 1
-            fi
-            chmod 644 "$apk_tmp"
-            mv -f "$apk_tmp" "$destination"
-            apk_tmp=
-        done <<EOF
-$apk_paths
-EOF
-
-        sed -i "s#https://h-mdm.com#$PUBLIC_BASE_URL#g" "$sql_tmp"
-        mv -f "$sql_tmp" "$BASE_DIR/init.sql"
-    )
-fi
 
 # HTTPS uses certbot PEM files directly (Tomcat connector + MQTT broker over TLS).
 # Validate the files are present so a misconfiguration fails fast and clearly.
@@ -375,6 +332,10 @@ until PGPASSWORD=$SQL_PASS psql -h "$SQL_HOST" -p "$SQL_PORT" -U "$SQL_USER" -d 
   echo "Waiting for the PostgreSQL database..."
   sleep 5
 done
+
+# Prepare customer defaults only after the configured database is reachable.
+export HMDM_VARIANT PUBLIC_BASE_URL PROTOCOL
+python3 "$HMDM_DIR/prepare-templates.py" "$TOMCAT_DIR" "$HMDM_DIR/overrides"
 
 # Avoid delays due to an issue with a random number
 JAVA_SECURITY_FILE="/opt/java/openjdk/conf/security/java.security"
