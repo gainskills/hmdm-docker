@@ -63,6 +63,10 @@ SECURE_ENROLLMENT="${SECURE_ENROLLMENT:-1}"
 STRICT_TRANSPORT_SECURITY="${STRICT_TRANSPORT_SECURITY:-0}"
 PREVENT_DUPLICATE_ENROLLMENT="${PREVENT_DUPLICATE_ENROLLMENT:-0}"
 LAUNCHER_PACKAGE="${LAUNCHER_PACKAGE:-com.hmdm.launcher}"
+APK_TRUSTED_URL="${APK_TRUSTED_URL:-}"
+PLUGIN_AUDIT_DISPLAY_FORWARDED_IP="${PLUGIN_AUDIT_DISPLAY_FORWARDED_IP:-}"
+PROXY_ADDRESSES="${PROXY_ADDRESSES:-}"
+PROXY_IP_HEADER="${PROXY_IP_HEADER:-}"
 DEVICE_ALLOWED_ADDRESS="${DEVICE_ALLOWED_ADDRESS:-}"
 UI_ALLOWED_ADDRESS="${UI_ALLOWED_ADDRESS:-}"
 
@@ -150,6 +154,8 @@ else
 	        -e "s${DELIM}_STRICT_TRANSPORT_SECURITY_${DELIM}$(xml_sed_escape "$STRICT_TRANSPORT_SECURITY")${DELIM}g" \
 	        -e "s${DELIM}_PREVENT_DUPLICATE_ENROLLMENT_${DELIM}$(xml_sed_escape "$PREVENT_DUPLICATE_ENROLLMENT")${DELIM}g" \
 	        -e "s${DELIM}_LAUNCHER_PACKAGE_${DELIM}$(xml_sed_escape "$LAUNCHER_PACKAGE")${DELIM}g" \
+	        -e "s${DELIM}_APK_TRUSTED_URL_${DELIM}$(xml_sed_escape "$APK_TRUSTED_URL")${DELIM}g" \
+	        -e "s${DELIM}_PLUGIN_AUDIT_DISPLAY_FORWARDED_IP_${DELIM}$(xml_sed_escape "$PLUGIN_AUDIT_DISPLAY_FORWARDED_IP")${DELIM}g" \
 	        -e "s${DELIM}_SQL_HOST_${DELIM}$(xml_sed_escape "$SQL_HOST")${DELIM}g" \
 	        -e "s${DELIM}_SQL_PORT_${DELIM}$(xml_sed_escape "$SQL_PORT")${DELIM}g" \
 	        -e "s${DELIM}_SQL_BASE_${DELIM}$(xml_sed_escape "$SQL_BASE")${DELIM}g" \
@@ -184,9 +190,27 @@ else
 	        -e "s${DELIM}_REBRANDING_VENDOR_LINK_${DELIM}$(xml_sed_escape "$REBRANDING_VENDOR_LINK")${DELIM}g" \
 	        -e "s${DELIM}_REBRANDING_SIGNUP_LINK_${DELIM}$(xml_sed_escape "$REBRANDING_SIGNUP_LINK")${DELIM}g" \
 	        -e "s${DELIM}_REBRANDING_TERMS_LINK_${DELIM}$(xml_sed_escape "$REBRANDING_TERMS_LINK")${DELIM}g" \
+	        -e "s${DELIM}_PROXY_ADDRESSES_${DELIM}$(xml_sed_escape "$PROXY_ADDRESSES")${DELIM}g" \
+	        -e "s${DELIM}_PROXY_IP_HEADER_${DELIM}$(xml_sed_escape "$PROXY_IP_HEADER")${DELIM}g" \
 	        -e "s${DELIM}_DEVICE_ALLOWED_ADDRESS_${DELIM}$(xml_sed_escape "$DEVICE_ALLOWED_ADDRESS")${DELIM}g" \
 	        -e "s${DELIM}_UI_ALLOWED_ADDRESS_${DELIM}$(xml_sed_escape "$UI_ALLOWED_ADDRESS")${DELIM}g" \
 	        "$TEMPLATE_DIR/conf/context_template.xml" > "$ROOT_XML"
+
+    # Uncomment optional security and audit lines only when the variables are set
+    if [ -n "$APK_TRUSTED_URL" ]; then
+        sed -i 's|<!-- <Parameter name="apk.trusted.url" value="\(.*\)"/> -->|<Parameter name="apk.trusted.url" value="\1"/>|g' "$ROOT_XML"
+    fi
+    if [ -n "$PLUGIN_AUDIT_DISPLAY_FORWARDED_IP" ]; then
+        sed -i 's|<!-- <Parameter name="plugin.audit.display.forwarded.ip" value="\(.*\)"/> -->|<Parameter name="plugin.audit.display.forwarded.ip" value="\1"/>|g' "$ROOT_XML"
+    fi
+
+    # Uncomment reverse proxy lines only when the variables are set
+    if [ -n "$PROXY_ADDRESSES" ]; then
+        sed -i 's|<!-- <Parameter name="proxy.addresses" value="\(.*\)"/> -->|<Parameter name="proxy.addresses" value="\1"/>|g' "$ROOT_XML"
+    fi
+    if [ -n "$PROXY_IP_HEADER" ]; then
+        sed -i 's|<!-- <Parameter name="proxy.ip.header" value="\(.*\)"/> -->|<Parameter name="proxy.ip.header" value="\1"/>|g' "$ROOT_XML"
+    fi
 
     # Uncomment the IP restriction lines only when the variables are set
     if [ -n "$DEVICE_ALLOWED_ADDRESS" ]; then

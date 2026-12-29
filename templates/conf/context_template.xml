@@ -53,7 +53,7 @@
     <Parameter name="aapt.command" value="aapt"/>
 
     <!-- APK trusted URL prefix; only APKs from this URL are allowed for auto-update -->
-    <!-- <Parameter name="apk.trusted.url" value="https://h-mdm.com"/> -->
+    <!-- <Parameter name="apk.trusted.url" value="_APK_TRUSTED_URL_"/> -->
 
     <Parameter name="logback.config" value="file:///usr/local/tomcat/work/logback-hmdm.xml"/>
 
@@ -91,7 +91,7 @@
     <Parameter name="ssl.pem.config.path" value="/var/lib/hmdm/mqtt/mqtt-broker.pemcfg"/>
 
     <!-- Display X-Forwarded-For instead of source IP -->
-    <!-- <Parameter name="plugin.audit.display.forwarded.ip" value="0"/> -->
+    <!-- <Parameter name="plugin.audit.display.forwarded.ip" value="_PLUGIN_AUDIT_DISPLAY_FORWARDED_IP_"/> -->
 
     <!-- Email parameters are necessary for password recovery -->
     <Parameter name="smtp.host" value="_SMTP_HOST_"/>
@@ -109,11 +109,11 @@
 
     <!-- If you have any reverse proxies, specify them here (IP addresses,
     comma-separated) for correct logging of IP addresses -->
-    <!-- <Parameter name="proxy.addresses" value="192.168.1.101"/> -->
+    <!-- <Parameter name="proxy.addresses" value="_PROXY_ADDRESSES_"/> -->
 
     <!-- Name of the HTTP header containing the device IP address.
     Defaults to X-Real-IP -->
-    <!-- <Parameter name="proxy.ip.header" value="X-Forwarded-For"/> -->
+    <!-- <Parameter name="proxy.ip.header" value="_PROXY_IP_HEADER_"/> -->
 
     <!-- Restrict device API access to specific IP addresses or ranges (comma-separated) -->
     <!-- <Parameter name="device.allowed.address" value="_DEVICE_ALLOWED_ADDRESS_"/> -->

@@ -12,7 +12,7 @@ For a quick start, proceed directly to the ["Running with the most common option
 
 ## Summary
 
-The image is based on Ubuntu 24.04, Tomcat 10.1, and Java 21.
+The image is based on Ubuntu 24.04, Tomcat 11, and Java 21.
 
 It doesn't include PostgreSQL and certbot, so they need to be started in
 separate containers or on the host machine.

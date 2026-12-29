@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM tomcat:10.1-jdk21-temurin-noble
+FROM tomcat:11-jdk21-temurin-noble
 
 ARG CLIENT_VERSION=6.40
 # Supply private URLs at runtime. Retain the optional build argument for public builds.
