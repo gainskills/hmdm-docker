@@ -62,8 +62,14 @@ fi
 USAGE_SCENARIO="${USAGE_SCENARIO:-private}"
 SECURE_ENROLLMENT="${SECURE_ENROLLMENT:-1}"
 STRICT_TRANSPORT_SECURITY="${STRICT_TRANSPORT_SECURITY:-0}"
+CORS_ALLOWED_ORIGINS="${CORS_ALLOWED_ORIGINS:-*}"
 PREVENT_DUPLICATE_ENROLLMENT="${PREVENT_DUPLICATE_ENROLLMENT:-0}"
 LAUNCHER_PACKAGE="${LAUNCHER_PACKAGE:-com.hmdm.launcher}"
+TWOFACTOR_ENCRYPTION_KEY="${TWOFACTOR_ENCRYPTION_KEY:-}"
+APK_TRUSTED_URL="${APK_TRUSTED_URL:-}"
+PLUGIN_AUDIT_DISPLAY_FORWARDED_IP="${PLUGIN_AUDIT_DISPLAY_FORWARDED_IP:-}"
+PROXY_ADDRESSES="${PROXY_ADDRESSES:-}"
+PROXY_IP_HEADER="${PROXY_IP_HEADER:-}"
 DEVICE_ALLOWED_ADDRESS="${DEVICE_ALLOWED_ADDRESS:-}"
 UI_ALLOWED_ADDRESS="${UI_ALLOWED_ADDRESS:-}"
 
@@ -75,6 +81,12 @@ fi
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-$PROTOCOL://$BASE_DOMAIN}"
 HTTPS_CERT_PATH="${HTTPS_CERT_PATH:-/etc/letsencrypt/live/$BASE_DOMAIN}"
 MQTT_SERVER_URI=${MQTT_SERVER_URI:-${MQTT_SERVER_ADDRESS:-tcp://$BASE_DOMAIN}:${MQTT_PORT:-31000}}
+MQTT_DEVICE_URI=${MQTT_DEVICE_URI:-}
+MQTT_BIND_HOST=${MQTT_BIND_HOST:-}
+MQTT_CA_PATH=${MQTT_CA_PATH:-}
+if [ -z "$MQTT_CA_PATH" ] && [ -f /etc/hmdm/mqtt-ca/ca.pem ]; then
+    MQTT_CA_PATH=/etc/hmdm/mqtt-ca/ca.pem
+fi
 MQTT_MSG_DELAY="${MQTT_MSG_DELAY:-100}"
 MQTT_CLIENT_TAG="${MQTT_CLIENT_TAG:-hmdm}"
 MQTT_EXTERNAL="${MQTT_EXTERNAL:-0}"
@@ -88,7 +100,7 @@ MQTT_ADDRESS=${MQTT_SERVER_URI#*://}
 MQTT_AUTHORITY=${MQTT_ADDRESS%%[/?#]*}
 MQTT_HOST_PORT=${MQTT_AUTHORITY##*@}
 
-# Android receives this host even when HMDM connects to its broker locally.
+# Extract the publisher host, which also defaults as the device host.
 mqtt_host() {
     case "$1" in
         \[*\]*) printf '%s' "${1%%]*}]" ;;
@@ -105,7 +117,7 @@ mqtt_local_host() {
 
 MQTT_DEVICE_HOST=$(mqtt_host "$MQTT_HOST_PORT")
 if [ -z "$MQTT_DEVICE_HOST" ] || mqtt_local_host "$MQTT_DEVICE_HOST"; then
-    echo "Set MQTT_SERVER_ADDRESS or MQTT_SERVER_URI to a host reachable from Android devices." >&2
+    echo "Set MQTT_SERVER_ADDRESS or MQTT_SERVER_URI to a non-loopback broker hostname." >&2
     exit 1
 fi
 case "${MQTT_HOST_PORT##*]}" in
@@ -160,8 +172,12 @@ else
 	        -e "s${DELIM}_WEB_PROTOCOL_${DELIM}$(xml_sed_escape "$PROTOCOL")${DELIM}g" \
 	        -e "s${DELIM}_BASE_DOMAIN_${DELIM}$(xml_sed_escape "$BASE_DOMAIN")${DELIM}g" \
 	        -e "s${DELIM}_PUBLIC_BASE_URL_${DELIM}$(xml_sed_escape "$PUBLIC_BASE_URL")${DELIM}g" \
+	        -e "s${DELIM}_CORS_ALLOWED_ORIGINS_${DELIM}$(xml_sed_escape "$CORS_ALLOWED_ORIGINS")${DELIM}g" \
 	        -e "s${DELIM}_SHARED_SECRET_${DELIM}$(xml_sed_escape "$SHARED_SECRET")${DELIM}g" \
 	        -e "s${DELIM}_MQTT_SERVER_URI_${DELIM}$(xml_sed_escape "$MQTT_SERVER_URI")${DELIM}g" \
+	        -e "s${DELIM}_MQTT_DEVICE_URI_${DELIM}$(xml_sed_escape "$MQTT_DEVICE_URI")${DELIM}g" \
+	        -e "s${DELIM}_MQTT_BIND_HOST_${DELIM}$(xml_sed_escape "$MQTT_BIND_HOST")${DELIM}g" \
+	        -e "s${DELIM}_MQTT_CA_PATH_${DELIM}$(xml_sed_escape "$MQTT_CA_PATH")${DELIM}g" \
 	        -e "s${DELIM}_MQTT_ADMIN_PASSWORD_${DELIM}$(xml_sed_escape "$MQTT_ADMIN_PASSWORD")${DELIM}g" \
 	        -e "s${DELIM}_HTTPS_PRIVKEY_${DELIM}$(xml_sed_escape "$HTTPS_PRIVKEY")${DELIM}g" \
 	        -e "s${DELIM}_HTTPS_FULLCHAIN_${DELIM}$(xml_sed_escape "$HTTPS_FULLCHAIN")${DELIM}g" \
@@ -181,16 +197,33 @@ else
 	        -e "s${DELIM}_JWT_SECRETKEY_${DELIM}$(xml_sed_escape "$JWT_SECRETKEY")${DELIM}g" \
 	        -e "s${DELIM}_JWT_VALIDITY_${DELIM}$(xml_sed_escape "$JWT_VALIDITY")${DELIM}g" \
 	        -e "s${DELIM}_JWT_VALIDITYREMEMBERME_${DELIM}$(xml_sed_escape "$JWT_VALIDITYREMEMBERME")${DELIM}g" \
+	        -e "s${DELIM}_TWOFACTOR_ENCRYPTION_KEY_${DELIM}$(xml_sed_escape "$TWOFACTOR_ENCRYPTION_KEY")${DELIM}g" \
+	        -e "s${DELIM}_APK_TRUSTED_URL_${DELIM}$(xml_sed_escape "$APK_TRUSTED_URL")${DELIM}g" \
+	        -e "s${DELIM}_PLUGIN_AUDIT_DISPLAY_FORWARDED_IP_${DELIM}$(xml_sed_escape "$PLUGIN_AUDIT_DISPLAY_FORWARDED_IP")${DELIM}g" \
 	        -e "s${DELIM}_REBRANDING_NAME_${DELIM}$(xml_sed_escape "$REBRANDING_NAME")${DELIM}g" \
 	        -e "s${DELIM}_REBRANDING_VENDOR_NAME_${DELIM}$(xml_sed_escape "$REBRANDING_VENDOR_NAME")${DELIM}g" \
 	        -e "s${DELIM}_REBRANDING_VENDOR_LINK_${DELIM}$(xml_sed_escape "$REBRANDING_VENDOR_LINK")${DELIM}g" \
 	        -e "s${DELIM}_REBRANDING_SIGNUP_LINK_${DELIM}$(xml_sed_escape "$REBRANDING_SIGNUP_LINK")${DELIM}g" \
 	        -e "s${DELIM}_REBRANDING_TERMS_LINK_${DELIM}$(xml_sed_escape "$REBRANDING_TERMS_LINK")${DELIM}g" \
+	        -e "s${DELIM}_PROXY_ADDRESSES_${DELIM}$(xml_sed_escape "$PROXY_ADDRESSES")${DELIM}g" \
+	        -e "s${DELIM}_PROXY_IP_HEADER_${DELIM}$(xml_sed_escape "$PROXY_IP_HEADER")${DELIM}g" \
 	        -e "s${DELIM}_DEVICE_ALLOWED_ADDRESS_${DELIM}$(xml_sed_escape "$DEVICE_ALLOWED_ADDRESS")${DELIM}g" \
 	        -e "s${DELIM}_UI_ALLOWED_ADDRESS_${DELIM}$(xml_sed_escape "$UI_ALLOWED_ADDRESS")${DELIM}g" \
 	        "$TEMPLATE_DIR/conf/context_template.xml" > "$ROOT_XML"
 
-    # Uncomment the IP restriction lines only when the variables are set
+    # Enable only explicitly configured proxy, audit, APK and access settings
+    if [ -n "$APK_TRUSTED_URL" ]; then
+        sed -i 's|<!-- <Parameter name="apk.trusted.url" value="\(.*\)"/> -->|<Parameter name="apk.trusted.url" value="\1"/>|g' "$ROOT_XML"
+    fi
+    if [ -n "$PLUGIN_AUDIT_DISPLAY_FORWARDED_IP" ]; then
+        sed -i 's|<!-- <Parameter name="plugin.audit.display.forwarded.ip" value="\(.*\)"/> -->|<Parameter name="plugin.audit.display.forwarded.ip" value="\1"/>|g' "$ROOT_XML"
+    fi
+    if [ -n "$PROXY_ADDRESSES" ]; then
+        sed -i 's|<!-- <Parameter name="proxy.addresses" value="\(.*\)"/> -->|<Parameter name="proxy.addresses" value="\1"/>|g' "$ROOT_XML"
+    fi
+    if [ -n "$PROXY_IP_HEADER" ]; then
+        sed -i 's|<!-- <Parameter name="proxy.ip.header" value="\(.*\)"/> -->|<Parameter name="proxy.ip.header" value="\1"/>|g' "$ROOT_XML"
+    fi
     if [ -n "$DEVICE_ALLOWED_ADDRESS" ]; then
         sed -i 's|<!-- <Parameter name="device.allowed.address" value="\(.*\)"/> -->|<Parameter name="device.allowed.address" value="\1"/>|g' "$ROOT_XML"
     fi
@@ -299,6 +332,23 @@ if grep -q 'name="ssl.pem.cert.path"' "$ROOT_XML" && ! grep -q 'name="ssl.pem.co
         "$ROOT_XML"
 fi
 
+# Add newly supported MQTT options to older saved contexts without changing
+# values an operator already configured.
+add_context_parameter_if_missing() {
+    parameter=$1
+    value=$2
+    [ -n "$value" ] || return 0
+    if ! grep -Fq "name=\"$parameter\"" "$ROOT_XML"; then
+        escaped=$(xml_sed_escape "$value")
+        sed -i "/^[[:space:]]*<\\/Context>/i\\    <Parameter name=\"$parameter\" value=\"$escaped\"/>" "$ROOT_XML"
+    fi
+}
+add_context_parameter_if_missing mqtt.bind.host "$MQTT_BIND_HOST"
+add_context_parameter_if_missing mqtt.device.uri "$MQTT_DEVICE_URI"
+add_context_parameter_if_missing mqtt.ca.path "$MQTT_CA_PATH"
+add_context_parameter_if_missing twofactor.encryption.key "$TWOFACTOR_ENCRYPTION_KEY"
+add_context_parameter_if_missing cors.allowed.origins "$CORS_ALLOWED_ORIGINS"
+
 # Repair old embedded bind addresses only. Keep the saved scheme, port and mode.
 saved_mqtt_uri=$(sed -n '/^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.server\.uri"/s/.*[[:space:]]value="\([^"]*\)".*/\1/p' "$ROOT_XML")
 if [ -n "$saved_mqtt_uri" ]; then
@@ -308,7 +358,7 @@ if [ -n "$saved_mqtt_uri" ]; then
     if mqtt_local_host "$saved_host"; then
         if grep '^[[:space:]]*<Parameter[[:space:]][^>]*name="mqtt\.external"' "$ROOT_XML" |
             grep -Eiq '[[:space:]]value="(1|true|yes)"'; then
-            echo "External MQTT host in ROOT.xml must be reachable from Android devices. Update mqtt.server.uri." >&2
+            echo "Update mqtt.server.uri in ROOT.xml to a non-loopback external broker hostname." >&2
             exit 1
         fi
         echo "Migrating embedded MQTT address for Android devices..."
@@ -325,7 +375,7 @@ if [ ! -s "$ROOT_XML" ]; then
     exit 1
 fi
 # Reject inconsistent credentials before publishing migrations or waiting for PostgreSQL.
-python3 "$HMDM_DIR/prepare-templates.py" --check-jdbc "$ROOT_XML"
+python3 "$HMDM_DIR/prepare-templates.py" --check-context "$ROOT_XML"
 if [ -f "$context" ] && cmp -s "$ROOT_XML" "$context" && [ "$(stat -Lc %u "$context")" = "$(id -u)" ]; then
     [ "$(stat -Lc %a "$context")" = 600 ] || chmod 600 "$context"
 else

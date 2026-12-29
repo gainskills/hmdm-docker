@@ -8,7 +8,7 @@ services:
   #
   # To use plain HTTP:
   # 1. Comment out the certbot: section
-  # 2. Uncomment the port 80 forwarding
+  # 2. Replace 443:8443 with 80:8080 in hmdm-v7
   # 3. Set the environment variable in the .env file: PROTOCOL=http
   #
   certbot:
@@ -36,27 +36,34 @@ services:
 
   postgresql:
     # Pin the current major version in .env until the database is migrated.
-    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
     restart: unless-stopped
     environment:
+      # Keep the existing bind mount layout across PostgreSQL image versions.
+      PGDATA: /var/lib/postgresql/data
       POSTGRES_USER: ${SQL_USER:?Set SQL_USER in .env}
       POSTGRES_PASSWORD: ${SQL_PASS:?Set SQL_PASS in .env}
       POSTGRES_DB: ${SQL_BASE:?Set SQL_BASE in .env}
     volumes:
       - ./volumes/db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:?Set SQL_USER in .env} -d ${SQL_BASE:?Set SQL_BASE in .env}"]
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$${POSTGRES_PASSWORD}" psql -Xqw -h postgresql
+          -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -c 'SELECT 1' >/dev/null
       interval: 10s
       timeout: 5s
       retries: 10
 
-  hmdm:
+  hmdm-v7:
     image: hmdm:v7-local
     pull_policy: never
     restart: unless-stopped
     ports:
-      # Uncomment this port forwarding if you want to use plain HTTP instead of HTTPS
+      # For HTTP, use 80:8080 instead of 443:8443.
       #- 80:8080
+      # HTTPS on host port 443 forwards to Tomcat on 8443.
       - 443:8443
       # Publish the embedded broker port. Omit this mapping for an external broker.
       - "${MQTT_PORT:-31000}:${MQTT_PORT:-31000}"
@@ -68,6 +75,8 @@ services:
       # Optional per-customer initialization SQL and email templates.
       - ./overrides:/opt/hmdm/overrides:ro
       - ./volumes/letsencrypt:/etc/letsencrypt:ro
+      # Optional private CA certificate for the MQTT publisher.
+      - ./volumes/mqtt-ca:/etc/hmdm/mqtt-ca:ro
       - ./volumes/hmdm-config:/usr/local/tomcat/conf/Catalina/localhost
     depends_on:
       postgresql:
@@ -82,10 +91,10 @@ services:
       # Hostname used for certificates and application identity.
       BASE_DOMAIN: ${BASE_DOMAIN:?Set BASE_DOMAIN in .env}
       PROTOCOL: ${PROTOCOL:-https}
-      # Public application URL; override for a different host, port or proxy URL.
+      # Public address for HMDM and first-run APK links.
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-${PROTOCOL:-https}://${BASE_DOMAIN:?Set BASE_DOMAIN in .env}}
 
-      # Certificate directory and whether to wait for Certbot-issued files.
+      # HTTPS_LETSENCRYPT controls the wait for PEM files. Certbot runs independently.
       HTTPS_CERT_PATH: ${HTTPS_CERT_PATH:-/etc/letsencrypt/live/${BASE_DOMAIN:?Set BASE_DOMAIN in .env}}
       HTTPS_LETSENCRYPT: ${HTTPS_LETSENCRYPT:-true}
 
@@ -100,10 +109,18 @@ services:
       # Select a verified release ZIP at startup.
       HMDM_URL: ${HMDM_URL:?Set HMDM_URL in .env}
       HMDM_SHA256: ${HMDM_SHA256:?Set HMDM_SHA256 in .env}
+      LAUNCHER_PACKAGE: ${LAUNCHER_PACKAGE:-com.hmdm.launcher}
       CLIENT_VERSION: ${CLIENT_VERSION:?Set CLIENT_VERSION in .env}
 
-      # Enrollment and optional IP address restrictions.
+      # Enrollment, browser HTTPS/CORS policy and IP address restrictions.
       SECURE_ENROLLMENT: ${SECURE_ENROLLMENT:-1}
+      PREVENT_DUPLICATE_ENROLLMENT: ${PREVENT_DUPLICATE_ENROLLMENT:-0}
+      STRICT_TRANSPORT_SECURITY: ${STRICT_TRANSPORT_SECURITY:-0}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      APK_TRUSTED_URL: ${APK_TRUSTED_URL:-}
+      PROXY_ADDRESSES: ${PROXY_ADDRESSES:-}
+      PROXY_IP_HEADER: ${PROXY_IP_HEADER:-}
+      PLUGIN_AUDIT_DISPLAY_FORWARDED_IP: ${PLUGIN_AUDIT_DISPLAY_FORWARDED_IP:-}
       DEVICE_ALLOWED_ADDRESS: ${DEVICE_ALLOWED_ADDRESS:-}
       UI_ALLOWED_ADDRESS: ${UI_ALLOWED_ADDRESS:-}
 
@@ -119,12 +136,21 @@ services:
 
       # false uses HMDM's embedded broker; true uses an external broker.
       MQTT_EXTERNAL: ${MQTT_EXTERNAL:-false}
-      # Device-facing URI in both modes. A full URI overrides the split settings.
+      # Embedded HTTPS upgrades the default tcp:// to ssl:// at startup.
+      # A full server URI overrides the shared address and port.
       MQTT_SERVER_URI: "${MQTT_SERVER_URI:-${MQTT_SERVER_ADDRESS:-tcp://${BASE_DOMAIN:?Set BASE_DOMAIN in .env}}:${MQTT_PORT:-31000}}"
+      # Optional separate public endpoint for Android.
+      MQTT_DEVICE_URI: ${MQTT_DEVICE_URI:-}
+      # Let Docker's published MQTT port reach the embedded listener.
+      MQTT_BIND_HOST: ${MQTT_BIND_HOST:-0.0.0.0}
+      MQTT_CA_PATH: ${MQTT_CA_PATH:-}
+      MQTT_CLIENT_TAG: ${MQTT_CLIENT_TAG:-hmdm}
       MQTT_MSG_DELAY: ${MQTT_MSG_DELAY:-100}
       MQTT_ADMIN_PASSWORD: ${MQTT_ADMIN_PASSWORD:?Set MQTT_ADMIN_PASSWORD in .env}
 
-      # Login token secret and lifetimes in seconds.
+      # Login token secret, lifetimes in seconds and optional MFA secret encryption.
       JWT_SECRETKEY: ${JWT_SECRETKEY:?Set JWT_SECRETKEY in .env}
       JWT_VALIDITY: ${JWT_VALIDITY:-86400}
       JWT_VALIDITYREMEMBERME: ${JWT_VALIDITYREMEMBERME:-2592000}
+      # Optional; retain the exact same key across upgrades and restores.
+      TWOFACTOR_ENCRYPTION_KEY: ${TWOFACTOR_ENCRYPTION_KEY:-}

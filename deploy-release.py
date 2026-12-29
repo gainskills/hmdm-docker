@@ -31,22 +31,27 @@ def artifacts(archive):
     wars, jars, templates = [], [], []
     for entry, parts in checked_entries(archive):
         name = entry.filename
-        if parts[0] != 'hmdm-install':
-            raise ValueError('Expected hmdm-install/ at the ZIP root')
         if entry.is_dir():
             continue
-        if re.fullmatch(r'hmdm-install/install/(sql/hmdm_init\.(en|ru)\.sql|emails/(en|ru)/[a-zA-Z0-9_-]+\.txt)', name):
+        if re.search(r'(?:^|/)install/sql/hmdm_init\.(en|ru)\.sql$', name):
+            templates.append(entry)
+        elif re.search(r'(?:^|/)install/emails/(en|ru)/[a-zA-Z0-9_-]+\.txt$', name):
             templates.append(entry)
         elif name.lower().endswith('.war'):
-            if len(parts) != 2 or not name.endswith('.war'):
-                raise ValueError('Expected hmdm-install/<release>.war')
+            if not name.endswith('.war'):
+                raise ValueError('Expected a lowercase .war filename')
             wars.append(entry)
         elif name.lower().endswith('.jar'):
-            if len(parts) != 3 or parts[1] != 'lib' or not name.endswith('.jar'):
-                raise ValueError('Expected hmdm-install/lib/<library>.jar')
+            if len(parts) < 2 or parts[-2] not in ('lib', 'shared-libs') or not name.endswith('.jar'):
+                continue
             jars.append(entry)
     if len(wars) != 1 or not jars:
-        raise ValueError('Expected one WAR and at least one shared JAR under hmdm-install/')
+        raise ValueError('Expected one WAR and shared JARs in a lib/ or shared-libs/ directory')
+    if len({Path(entry.filename).name for entry in jars}) != len(jars):
+        raise ValueError('Duplicate shared JAR filename')
+    template_names = [entry.filename.rsplit('/install/', 1)[-1] for entry in templates]
+    if len(set(template_names)) != len(template_names):
+        raise ValueError('Duplicate installer template')
     return wars[0], jars, templates
 
 
@@ -101,7 +106,9 @@ def deploy(archive_path, tomcat, cache_target=None):
             for jar in jars:
                 unpack(archive, jar, stage / 'lib')
             for entry in templates:
-                target = stage / Path(entry.filename).relative_to('hmdm-install')
+                parts = entry.filename.split('/')
+                tail = parts[-4:] if '/install/emails/' in '/' + entry.filename else parts[-3:]
+                target = stage / Path(*tail)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(entry) as source, target.open('xb') as output:
                     shutil.copyfileobj(source, output)

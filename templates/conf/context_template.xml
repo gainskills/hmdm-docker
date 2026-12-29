@@ -18,6 +18,9 @@
     <!-- URL used to open Headwind MDM control panel -->
     <Parameter name="base.url" value="_PUBLIC_BASE_URL_"/>
 
+    <!-- Browser CORS origins (comma-separated scheme://host[:port]); * preserves legacy access. -->
+    <Parameter name="cors.allowed.origins" value="_CORS_ALLOWED_ORIGINS_"/>
+
     <!-- private / shared; shared can be used only in Enterprise solution -->
     <Parameter name="usage.scenario" value="_USAGE_SCENARIO_"/>
 
@@ -53,21 +56,26 @@
     <Parameter name="aapt.command" value="aapt"/>
 
     <!-- APK trusted URL prefix; only APKs from this URL are allowed for auto-update -->
-    <!-- <Parameter name="apk.trusted.url" value="https://h-mdm.com"/> -->
+    <!-- <Parameter name="apk.trusted.url" value="_APK_TRUSTED_URL_"/> -->
 
     <Parameter name="logback.config" value="file:///usr/local/tomcat/work/logback-hmdm.xml"/>
 
     <Parameter name="plugin.photo.enable.places" value="0"/>
 
-    <!-- Device-facing broker URI in both modes, for example ssl://mqtt.example.com:31000.
-         The embedded broker handles its own listener and local client connection. -->
+    <!-- HMDM publisher endpoint. Android uses this only when mqtt.device.uri is empty. -->
     <Parameter name="mqtt.server.uri" value="_MQTT_SERVER_URI_"/>
+    <!-- Public Android endpoint. Required when the publisher uses a private broker name. -->
+    <Parameter name="mqtt.device.uri" value="_MQTT_DEVICE_URI_"/>
 
     <!-- Fast device search by last characters, here's the length -->
     <Parameter name="device.fast.search.chars" value="5"/>
 
-    <!-- Set to 1 if an external MQTT server must be used (ActiveMQ Artemis is recommended) -->
+    <!-- 0 starts embedded Artemis. 1 connects to a separate broker such as Mosquitto. -->
     <Parameter name="mqtt.external" value="_MQTT_EXTERNAL_"/>
+    <!-- Listener interface for the embedded broker in Docker. Empty uses mqtt.server.uri's host. -->
+    <Parameter name="mqtt.bind.host" value="_MQTT_BIND_HOST_"/>
+    <!-- Optional PEM CA certificate trusted by the server's MQTT publisher. -->
+    <Parameter name="mqtt.ca.path" value="_MQTT_CA_PATH_"/>
 
     <!-- Optional tag for the MQTT client (required if multiple Tomcat nodes are running) -->
     <Parameter name="mqtt.client.tag" value="_MQTT_CLIENT_TAG_"/>
@@ -91,7 +99,7 @@
     <Parameter name="ssl.pem.config.path" value="/var/lib/hmdm/mqtt/mqtt-broker.pemcfg"/>
 
     <!-- Display X-Forwarded-For instead of source IP -->
-    <!-- <Parameter name="plugin.audit.display.forwarded.ip" value="0"/> -->
+    <!-- <Parameter name="plugin.audit.display.forwarded.ip" value="_PLUGIN_AUDIT_DISPLAY_FORWARDED_IP_"/> -->
 
     <!-- Email parameters are necessary for password recovery -->
     <Parameter name="smtp.host" value="_SMTP_HOST_"/>
@@ -107,13 +115,12 @@
 
     <Parameter name="sql.init.script.path" value="/usr/local/tomcat/work/init.sql"/>
 
-    <!-- If you have any reverse proxies, specify them here (IP addresses,
-    comma-separated) for correct logging of IP addresses -->
-    <!-- <Parameter name="proxy.addresses" value="192.168.1.101"/> -->
+    <!-- Trusted reverse proxy IPs for client address filtering and logging -->
+    <!-- <Parameter name="proxy.addresses" value="_PROXY_ADDRESSES_"/> -->
 
     <!-- Name of the HTTP header containing the device IP address.
     Defaults to X-Real-IP -->
-    <!-- <Parameter name="proxy.ip.header" value="X-Forwarded-For"/> -->
+    <!-- <Parameter name="proxy.ip.header" value="_PROXY_IP_HEADER_"/> -->
 
     <!-- Restrict device API access to specific IP addresses or ranges (comma-separated) -->
     <!-- <Parameter name="device.allowed.address" value="_DEVICE_ALLOWED_ADDRESS_"/> -->
@@ -125,6 +132,10 @@
     <Parameter name="jwt.secretkey" value="_JWT_SECRETKEY_"/>
     <Parameter name="jwt.validity" value="_JWT_VALIDITY_"/>
     <Parameter name="jwt.validityrememberme" value="_JWT_VALIDITYREMEMBERME_"/>
+
+    <!-- Optional encryption key for stored MFA secrets; empty keeps plaintext compatibility.
+         Retain the exact same key across upgrades and restores. -->
+    <Parameter name="twofactor.encryption.key" value="_TWOFACTOR_ENCRYPTION_KEY_"/>
 
     <!-- Set to 1 to allow sending anonymous usage statistics on updates.
          Defaults to 0 (disabled). The UI checkbox also requires this to be enabled. -->

@@ -1,0 +1,7 @@
+user admin
+topic readwrite #
+
+# Devices share the hmdm login. %c restricts reads to the supplied client ID's topic,
+# but does not authenticate ownership of that ID. Restrict network access and use TLS.
+user hmdm
+pattern read %c

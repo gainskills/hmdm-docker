@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM tomcat:10.1-jdk21-temurin-noble
+FROM tomcat:11-jdk25-temurin-noble
 
 # Android launcher version, independent of the server ZIP.
 ARG CLIENT_VERSION=6.40
